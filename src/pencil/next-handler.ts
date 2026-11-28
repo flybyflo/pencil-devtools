@@ -1,53 +1,68 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { createWriteStream } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { AnnotationInput, type Target } from "./schema";
+import { AnnotationInput, type Job } from "./schema";
 
-const DIR = path.join(process.cwd(), ".annotations");
+const ROOT = process.cwd();
+const DIR = path.join(ROOT, ".annotations");
+
+type Queue = { jobs: Map<string, Job>; tail: Promise<void> };
+const globalQueue = globalThis as typeof globalThis & { __pencilQueue?: Queue };
+const queue = (globalQueue.__pencilQueue ??= { jobs: new Map(), tail: Promise.resolve() });
 
 export async function POST(request: Request) {
   if (process.env.NODE_ENV !== "development") return new Response("Not found", { status: 404 });
   const parsed = AnnotationInput.safeParse(await request.json());
   if (!parsed.success) return Response.json({ error: parsed.error.issues }, { status: 400 });
-  const annotation = parsed.data;
+  const { url, viewport, imagePng } = parsed.data;
 
-  const createdAt = new Date();
-  const id = createdAt.toISOString().replaceAll(":", "-").replace(".", "-");
+  const id = new Date().toISOString().replaceAll(":", "-").replace(".", "-");
   await mkdir(DIR, { recursive: true });
-  const png = `${id}.png`;
-  const { imagePng, ...rest } = annotation;
-  await writeFile(path.join(DIR, png), Buffer.from(imagePng.slice("data:image/png;base64,".length), "base64"));
-  await writeFile(path.join(DIR, `${id}.json`), JSON.stringify({ id, createdAt, image: png, ...rest }, null, 2));
-  await writeFile(path.join(DIR, `${id}.md`), toMarkdown(id, annotation, png));
-  return Response.json({ id, file: `.annotations/${id}.md` });
+  const image = path.join(DIR, `${id}.png`);
+  await writeFile(image, Buffer.from(imagePng.slice("data:image/png;base64,".length), "base64"));
+
+  const job: Job = { id, status: "queued", summary: "" };
+  queue.jobs.set(id, job);
+  queue.tail = queue.tail.then(() => runCodex(job, image, url, viewport));
+  return Response.json(job);
 }
 
-function toMarkdown(id: string, a: AnnotationInput, png: string): string {
-  const targetLine = (t: Target, i: number) =>
-    [
-      `${i + 1}. \`<${t.tag}>\` ${t.components.length ? `in ${t.components.map((c) => `\`${c}\``).join(" ‹ ")}` : ""}`,
-      `   - selector: \`${t.selector}\``,
-      t.text && `   - text: "${t.text}"`,
-      Object.keys(t.attributes).length > 0 &&
-        `   - attrs: ${Object.entries(t.attributes)
-          .map(([k, v]) => `${k}="${v}"`)
-          .join(" ")}`,
-      `   - marked by stroke ${t.strokeIndex + 1} (${a.strokes[t.strokeIndex]?.kind})`,
-    ]
-      .filter(Boolean)
-      .join("\n");
-  return `# UI annotation ${id}
+export async function GET(request: Request) {
+  if (process.env.NODE_ENV !== "development") return new Response("Not found", { status: 404 });
+  const id = new URL(request.url).searchParams.get("id") ?? "";
+  const job = queue.jobs.get(id);
+  return job ? Response.json(job) : new Response("Unknown job", { status: 404 });
+}
 
-- page: ${a.url} (${a.title})
-- viewport: ${a.viewport.width}×${a.viewport.height} @${a.viewport.devicePixelRatio}x, scrolled to ${Math.round(a.viewport.scrollX)},${Math.round(a.viewport.scrollY)}
-- strokes: ${a.strokes.map((s, i) => `${i + 1}:${s.kind}`).join(", ")}
-- drawing: ./${png} (red = pen strokes incl. handwriting, blue boxes = detected elements)
+function prompt(url: string, viewport: { width: number; height: number }) {
+  return `The attached image is a screenshot of this app running at ${url} (viewport ${viewport.width}x${viewport.height}).
+I drew on it with Apple Pencil in red: circles, arrows, strike-throughs, and handwritten instructions.
+Read my handwriting and markings, find the code in this repository that renders what I marked, and make the change I asked for.
+Do not ask questions; make your best interpretation. The dev server hot-reloads, so do not start it.
+Finish with one short sentence describing what you changed.`;
+}
 
-## Note
-
-${a.note || "_(no typed note; read the handwriting in the drawing)_"}
-
-## Elements
-
-${a.targets.map(targetLine).join("\n") || "_none detected_"}
-`;
+async function runCodex(job: Job, image: string, url: string, viewport: { width: number; height: number }) {
+  job.status = "running";
+  const replyFile = path.join(DIR, `${job.id}.reply.txt`);
+  const log = createWriteStream(path.join(DIR, `${job.id}.log`));
+  const code = await new Promise<number | null>((resolve) => {
+    const child = spawn(
+      "codex",
+      ["exec", "--sandbox", "workspace-write", "--cd", ROOT, "--image", image, "--output-last-message", replyFile, prompt(url, viewport)],
+      { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    child.stdout.pipe(log);
+    child.stderr.pipe(log);
+    child.on("error", (err) => {
+      log.write(`\n${err.message}\n`);
+      resolve(null);
+    });
+    child.on("close", resolve);
+  });
+  log.end();
+  const reply = await readFile(replyFile, "utf8").catch(() => "");
+  job.status = code === 0 ? "done" : "failed";
+  job.summary = reply.trim().slice(0, 300) || (code === 0 ? "Codex finished." : `Codex exited with ${code}. See .annotations/${job.id}.log`);
 }

@@ -1,1 +1,1 @@
-export { POST } from "@/pencil/next-handler";
+export { GET, POST } from "@/pencil/next-handler";
