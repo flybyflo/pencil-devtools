@@ -13,12 +13,29 @@ Open that URL in Safari on the iPad (same Wi-Fi). Tap **✎ Annotate**.
 
 - The Pencil draws. Fingers still scroll and tap the app. On a Mac the mouse draws.
 - Write what you want right on the page: circle things, cross things out, scribble instructions.
-- Tap **Send**. The page is screenshotted with your ink on top and handed to `codex exec` in this repo. The status pill shows when Codex is working and its one-line summary when it's done. Next.js hot-reloads the result.
+- Tap **Send**. The page is screenshotted with your ink on top and queued in `.annotations/`.
 
-Jobs run one at a time. The screenshot, the Codex log and its reply land in `.annotations/`.
+## Hook up an agent
+
+The `pencil` MCP server hands annotations to whichever agent is listening.
+
+```sh
+# Claude Code (user scope, works from any folder)
+claude mcp add --scope user pencil -- node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$PWD/mcp/server.mts" "$PWD"
+
+# Codex: ~/.codex/config.toml
+# [mcp_servers.pencil]
+# command = "node"
+# args = ["/abs/path/pencil-devtools/mcp/server.mts", "/abs/path/pencil-devtools"]
+# tool_timeout_sec = 600
+```
+
+Then tell the agent "listen for pencil annotations". It calls `wait_for_annotation`, gets the screenshot, edits the code, calls `finish_annotation` (the summary shows on the iPad), and waits again.
 
 ## Layout
 
 - `src/pencil/core.ts` is the framework-independent overlay: `mountPencil({ endpoint })` returns an unmount function.
-- `src/pencil/next-handler.ts` is the dev-only route: POST saves the PNG and queues a Codex run, GET reports job status.
+- `src/pencil/store.ts` is the `.annotations/` queue shared by the route and the MCP server. Claiming is atomic, so two agents never take the same annotation.
+- `src/pencil/next-handler.ts` is the dev-only route: POST saves the PNG, GET reports status to the iPad.
+- `mcp/server.mts` is the stdio MCP server.
 - `src/pencil/PencilDevTools.tsx` is the React mount, rendered in `src/app/layout.tsx` only in development.
