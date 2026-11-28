@@ -15,7 +15,19 @@ Open that URL in Safari on the iPad (same Wi-Fi). Tap **✎ Annotate**.
 - Write what you want right on the page: circle things, cross things out, scribble instructions.
 - Tap **Send**. The page is screenshotted with your ink on top and queued in `.annotations/`.
 
-## Hook up an agent
+## Send straight into a T3 Code thread
+
+Put the thread id in `.env.local`:
+
+```sh
+PENCIL_T3_THREAD=<thread id>   # inside a T3 thread: echo $T3CODE_THREAD_ID
+```
+
+Each Send then posts a message to that thread through `~/.t3/bin/t3 thread send` (override with `PENCIL_T3_BIN`). The message points the agent at the screenshot and asks it to write a one-line summary to `.annotations/<id>.reply.txt`, which the iPad shows. A busy thread gets it as its next turn.
+
+## Or hook up an agent over MCP
+
+Without `PENCIL_T3_THREAD`, annotations wait in the queue for an MCP client.
 
 The `pencil` MCP server hands annotations to whichever agent is listening.
 

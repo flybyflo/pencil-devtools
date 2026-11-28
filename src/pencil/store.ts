@@ -15,6 +15,9 @@ export function annotationStore(root: string) {
   return {
     dir,
     imagePath: (id: string) => file(id, "png"),
+    replyPath: (id: string) => file(id, "reply.txt"),
+
+    claim: (id: string) => writeFile(file(id, "claimed"), new Date().toISOString(), { flag: "wx" }).then(() => true, () => false),
 
     async add(meta: Meta, png: Buffer): Promise<string> {
       await mkdir(dir, { recursive: true });
@@ -38,8 +41,7 @@ export function annotationStore(root: string) {
         .sort();
       for (const id of ids) {
         if ((await this.job(id))?.status !== "queued") continue;
-        const won = await writeFile(file(id, "claimed"), new Date().toISOString(), { flag: "wx" }).then(() => true, () => false);
-        if (!won) continue;
+        if (!(await this.claim(id))) continue;
         return { id, meta: JSON.parse(await readFile(file(id, "json"), "utf8")) as Meta };
       }
       return null;

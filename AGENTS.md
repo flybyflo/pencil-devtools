@@ -10,4 +10,4 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## UI annotations from the iPad
 
-`src/pencil/` is a dev-only overlay. On Send it posts a screenshot of the page with Apple Pencil ink on top to `/api/pencil`, which stores it in `.annotations/`. Agents pick annotations up through the `pencil` MCP server (`mcp/server.mts`): `wait_for_annotation` returns the image, `finish_annotation` sends a one-line summary back to the iPad.
+`src/pencil/` is a dev-only overlay. On Send it posts a screenshot of the page with Apple Pencil ink on top to `/api/pencil`, which stores it in `.annotations/`. With `PENCIL_T3_THREAD` set, each annotation is posted to that T3 Code thread as a message. Otherwise agents pick annotations up through the `pencil` MCP server (`mcp/server.mts`): `wait_for_annotation` returns the image, `finish_annotation` sends a one-line summary back to the iPad.
