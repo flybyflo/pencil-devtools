@@ -16,11 +16,13 @@ function Nav() {
   );
 }
 
-function PricingCard({ name, price, features }: (typeof PLANS)[number]) {
+function PricingPlan({ name, price, features }: (typeof PLANS)[number]) {
   return (
-    <section className="card">
-      <h2>{name}</h2>
-      <div className="price">{price}<small>/mo</small></div>
+    <section className="pricing-plan">
+      <div>
+        <h2>{name}</h2>
+        <div className="price">{price}<small>/mo</small></div>
+      </div>
       <ul>
         {features.map((f) => (
           <li key={f}>{f}</li>
@@ -37,20 +39,17 @@ export default function Home() {
       <Nav />
       <h1>Ship faster with Acme</h1>
       <p className="lede">A demo page to scribble on. Circle things, draw arrows, write notes.</p>
-      <div id="pricing" className="grid">
+      <div id="pricing" className="pricing">
         {PLANS.map((plan) => (
-          <PricingCard key={plan.name} {...plan} />
+          <PricingPlan key={plan.name} {...plan} />
         ))}
       </div>
       <Counter />
       <section id="faq" className="faq">
         <h2>FAQ</h2>
-        {Array.from({ length: 6 }, (_, i) => (
-          <p key={i}>
-            Question {i + 1}. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Integer posuere erat a ante
-            venenatis dapibus posuere velit aliquet. Scroll down with a finger to check strokes stay pinned to the page.
-          </p>
-        ))}
+        <p><strong>Is there a free plan?</strong> Starter includes one project for free.</p>
+        <p><strong>Need unlimited projects?</strong> Pro is $24/month with email support.</p>
+        <p><strong>What does Team add?</strong> SSO and an audit log for $79/month.</p>
       </section>
     </main>
   );

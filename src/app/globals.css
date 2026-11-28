@@ -3,12 +3,16 @@ body { margin: 0; font-family: -apple-system, system-ui, sans-serif; color: #1d1
 main { max-width: 960px; margin: 0 auto; padding: 32px 16px 160px; }
 h1 { font-size: 40px; margin: 24px 0 8px; }
 .lede { font-size: 18px; color: #6e6e73; margin: 0 0 32px; }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
-.card { background: #fff; border-radius: 16px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
-.card h2 { margin: 0 0 4px; font-size: 20px; }
-.price { font-size: 32px; font-weight: 700; margin: 8px 0; }
-.card ul { padding-left: 18px; color: #424245; line-height: 1.6; }
-.card button, .counter button { border: 0; border-radius: 10px; padding: 10px 16px; font-size: 15px; background: #0071e3; color: #fff; }
+.pricing { border-top: 1px solid #d2d2d7; }
+.pricing-plan { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) 10rem; gap: 24px; align-items: center; padding: 24px 0; border-bottom: 1px solid #d2d2d7; }
+.pricing-plan h2 { margin: 0 0 4px; font-size: 20px; }
+.price { font-size: 32px; font-weight: 700; margin: 8px 0 0; }
+.pricing-plan ul { margin: 0; padding-left: 18px; color: #424245; line-height: 1.6; }
+.pricing-plan button, .counter button { border: 0; border-radius: 10px; padding: 10px 16px; font-size: 15px; background: #0071e3; color: #fff; }
+.pricing-plan button { white-space: nowrap; }
+@media (max-width: 600px) {
+  .pricing-plan { grid-template-columns: 1fr; gap: 16px; justify-items: start; }
+}
 .nav { display: flex; gap: 16px; align-items: center; padding: 12px 0; }
 .nav a { color: #0071e3; text-decoration: none; }
 .counter { margin-top: 32px; display: flex; gap: 12px; align-items: center; }

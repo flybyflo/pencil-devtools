@@ -10,4 +10,4 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## UI annotations from the iPad
 
-`src/pencil/` is a dev-only overlay. On Send it posts a screenshot of the page with Apple Pencil ink on top, and `next-handler.ts` runs `codex exec` on it in this repo, one job at a time. Each job leaves `.annotations/<id>.png`, `<id>.log`, and `<id>.reply.txt`.
+`src/pencil/` is a dev-only overlay. On Send it posts a screenshot of the page with Apple Pencil ink on top to `/api/pencil`, which stores it in `.annotations/`. Agents pick annotations up through the `pencil` MCP server (`mcp/server.mts`): `wait_for_annotation` returns the image, `finish_annotation` sends a one-line summary back to the iPad.

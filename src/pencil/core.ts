@@ -1,5 +1,6 @@
 import { domToCanvas } from "modern-screenshot";
-import type { AnnotationInput, Job } from "./schema";
+import type { AnnotationInput } from "./schema";
+import type { Job } from "./store";
 
 export type PencilOptions = { endpoint: string };
 
@@ -181,11 +182,11 @@ export function mountPencil({ endpoint }: PencilOptions): () => void {
       return;
     }
     const job = (await res.json()) as Job;
-    if (job.status === "queued") showStatus("Queued for Codex…");
-    if (job.status === "running") showStatus("Codex is working on it…");
-    if (job.status === "done" || job.status === "failed") {
+    if (job.status === "queued") showStatus("Sent. Waiting for the agent to pick it up…");
+    if (job.status === "claimed") showStatus("Agent is working on it…");
+    if (job.status === "done") {
       writeStorage(JOB_KEY, "");
-      showStatus(job.summary || (job.status === "done" ? "Codex finished." : "Codex failed."), job.status);
+      showStatus(job.summary || "Done.", "done");
       pollTimer = window.setTimeout(() => (status.hidden = true), 10_000);
       return;
     }
