@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "dev:ipad": "next dev -H $(ipconfig getifaddr en0)"
+    "dev:ipad": "next dev -H $(ipconfig getifaddr en0)",
+    "ios:install": "sh ios/install.sh"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

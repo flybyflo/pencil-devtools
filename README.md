@@ -15,6 +15,22 @@ Open that URL in Safari on the iPad (same Wi-Fi). Tap **✎ Annotate**.
 - Write what you want right on the page: circle things, cross things out, scribble instructions.
 - Tap **Send**. The page is screenshotted with your ink on top and queued in `.annotations/`.
 
+## Or use the iPad app
+
+`ios/` is a fullscreen browser with no buttons. The Pencil always draws.
+
+- **Squeeze** the Pencil (Pencil Pro) to send.
+- **Double-tap** the Pencil to undo the last stroke.
+- **Pull down** to reload, for example after restarting the dev server.
+
+Install it with the iPad plugged in or paired over Wi-Fi in Xcode:
+
+```sh
+pnpm ios:install       # needs Xcode and xcodegen; set PENCIL_DEVICE if the iPad isn't named "iPad"
+```
+
+The script bakes this Mac's current Wi-Fi IP into the app, so run it again if the IP changes.
+
 ## Send straight into a T3 Code thread
 
 Put the thread id in `.env.local`:

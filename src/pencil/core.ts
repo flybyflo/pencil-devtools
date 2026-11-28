@@ -39,6 +39,7 @@ button:disabled { opacity: .6; }
 `;
 
 export function mountPencil({ endpoint }: PencilOptions): () => void {
+  const inApp = "__PENCIL_APP__" in window;
   const host = document.createElement("pencil-devtools");
   const shadow = host.attachShadow({ mode: "open" });
   shadow.innerHTML = `
@@ -61,7 +62,7 @@ export function mountPencil({ endpoint }: PencilOptions): () => void {
   const sendButton = $<HTMLButtonElement>(".send");
   const status = $<HTMLDivElement>(".status");
 
-  const state: State = { armed: readStorage(ARMED_KEY) === "1", drawing: null, strokes: [], sending: false, lastStrokeEnd: 0 };
+  const state: State = { armed: inApp || readStorage(ARMED_KEY) === "1", drawing: null, strokes: [], sending: false, lastStrokeEnd: 0 };
 
   const isOurs = (e: Event) => e.composedPath().includes(host);
   const toDoc = (e: PointerEvent): Point => ({
@@ -71,6 +72,7 @@ export function mountPencil({ endpoint }: PencilOptions): () => void {
   });
 
   function render() {
+    if (inApp) return;
     toggle.textContent = state.armed ? "✎ On" : "✎ Annotate";
     toggle.classList.toggle("armed", state.armed);
     const hasStrokes = state.strokes.length > 0;
@@ -145,8 +147,18 @@ export function mountPencil({ endpoint }: PencilOptions): () => void {
     render();
   }
 
+  function undo() {
+    if (!state.strokes.pop()) return;
+    layer.lastElementChild?.remove();
+    render();
+  }
+
   async function send() {
-    if (state.strokes.length === 0 || state.sending) return;
+    if (state.sending) return;
+    if (state.strokes.length === 0) {
+      showStatus("Nothing drawn yet.");
+      return;
+    }
     state.sending = true;
     render();
     showStatus("Capturing page…");
@@ -193,6 +205,7 @@ export function mountPencil({ endpoint }: PencilOptions): () => void {
     pollTimer = window.setTimeout(() => void poll(id), 2000);
   }
 
+  const onSendEvent = () => void send();
   toggle.addEventListener("click", () => {
     state.armed = !state.armed;
     writeStorage(ARMED_KEY, state.armed ? "1" : "0");
@@ -210,6 +223,9 @@ export function mountPencil({ endpoint }: PencilOptions): () => void {
   window.addEventListener("touchstart", blockStylusScroll, capture_);
   window.addEventListener("touchmove", blockStylusScroll, capture_);
   window.addEventListener("scroll", syncScroll, { passive: true });
+  window.addEventListener("pencil:send", onSendEvent);
+  window.addEventListener("pencil:undo", undo);
+  if (inApp) shadow.querySelector(".row")?.remove();
 
   syncScroll();
   render();
@@ -225,6 +241,8 @@ export function mountPencil({ endpoint }: PencilOptions): () => void {
     window.removeEventListener("touchstart", blockStylusScroll, capture_);
     window.removeEventListener("touchmove", blockStylusScroll, capture_);
     window.removeEventListener("scroll", syncScroll);
+    window.removeEventListener("pencil:send", onSendEvent);
+    window.removeEventListener("pencil:undo", undo);
     clearTimeout(pollTimer);
     host.remove();
   };
