@@ -10,10 +10,4 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## UI annotations from the iPad
 
-`.annotations/` holds feedback drawn on the running app with Apple Pencil. Each annotation is three files with the same timestamp:
-
-- `<id>.md` lists the page, the typed note, and the detected elements with their React component chain, selector, and text. Read this first.
-- `<id>.png` is the drawing. Red is pen strokes, including handwritten notes. Blue boxes are the detected elements. Read the handwriting from it when the note is empty.
-- `<id>.json` is the same data, machine readable.
-
-When asked to "apply the annotations", handle each `.md` oldest first, locate the components by name with grep, make the change, then delete that annotation's three files.
+`src/pencil/` is a dev-only overlay. On Send it posts a screenshot of the page with Apple Pencil ink on top, and `next-handler.ts` runs `codex exec` on it in this repo, one job at a time. Each job leaves `.annotations/<id>.png`, `<id>.log`, and `<id>.reply.txt`.
