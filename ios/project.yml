@@ -2,7 +2,7 @@ name: PencilBrowser
 options:
   bundleIdPrefix: dev.flybyflo
   deploymentTarget:
-    iOS: "17.5"
+    iOS: "26.0"
 settings:
   base:
     DEVELOPMENT_TEAM: ""
@@ -24,7 +24,6 @@ targets:
         PencilToken: $(PENCIL_TOKEN)
         UILaunchScreen: {}
         UIStatusBarHidden: true
-        UIRequiresFullScreen: true
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown

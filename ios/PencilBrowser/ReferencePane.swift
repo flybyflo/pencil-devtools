@@ -14,31 +14,31 @@ struct Snip {
 final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
     var onSnip: ((Snip) -> Void)?
 
-    private let field = UITextField()
     private let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    private let field = UITextField()
+    private let back = ReferencePane.glassButton("chevron.backward")
+    private let forward = ReferencePane.glassButton("chevron.forward")
+    private let reload = ReferencePane.glassButton("arrow.clockwise")
+    private let hint = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let marquee = CAShapeLayer()
     private var snipStart: CGPoint?
     private static let lastURLKey = "referenceURL"
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .secondarySystemBackground
+        backgroundColor = .systemBackground
+        cornerConfiguration = .uniformCorners(radius: 28)
         clipsToBounds = true
-
-        field.borderStyle = .roundedRect
-        field.placeholder = "Search or enter a website"
-        field.keyboardType = .webSearch
-        field.autocapitalizationType = .none
-        field.autocorrectionType = .no
-        field.returnKeyType = .go
-        field.clearButtonMode = .whileEditing
-        field.delegate = self
-        addSubview(field)
 
         web.allowsBackForwardNavigationGestures = true
         web.allowsLinkPreview = false
         web.navigationDelegate = self
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.scrollView.contentInset.bottom = 84
+        web.scrollView.verticalScrollIndicatorInsets.bottom = 84
+        web.scrollView.bottomEdgeEffect.style = .soft
         web.scrollView.panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        web.translatesAutoresizingMaskIntoConstraints = false
         addSubview(web)
 
         let snip = UIPanGestureRecognizer(target: self, action: #selector(snipping(_:)))
@@ -51,16 +51,122 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
         marquee.lineDashPattern = [8, 5]
         web.layer.addSublayer(marquee)
 
-        let start = UserDefaults.standard.string(forKey: Self.lastURLKey) ?? "https://www.google.com"
-        open(start)
+        let bar = makeToolbar()
+        addSubview(bar)
+        addSubview(hint)
+        makeHint()
+
+        NSLayoutConstraint.activate([
+            web.topAnchor.constraint(equalTo: topAnchor),
+            web.leadingAnchor.constraint(equalTo: leadingAnchor),
+            web.trailingAnchor.constraint(equalTo: trailingAnchor),
+            web.bottomAnchor.constraint(equalTo: bottomAnchor),
+            bar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            bar.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor, constant: -14),
+            bar.heightAnchor.constraint(equalToConstant: 52),
+            hint.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+            hint.centerXAnchor.constraint(equalTo: centerXAnchor),
+        ])
+
+        updateNavigation()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        field.frame = CGRect(x: 12, y: 12, width: bounds.width - 24, height: 40)
-        web.frame = CGRect(x: 0, y: 64, width: bounds.width, height: bounds.height - 64)
+    func activate() {
+        if web.url == nil, !web.isLoading {
+            open(UserDefaults.standard.string(forKey: Self.lastURLKey) ?? "https://www.google.com")
+        }
+        showHint()
+    }
+
+    private func showHint() {
+        hint.alpha = 0
+        UIView.animate(withDuration: 0.3) { self.hint.alpha = 1 }
+        UIView.animate(withDuration: 0.4, delay: 3.5) { self.hint.alpha = 0 }
+    }
+
+    private func makeToolbar() -> UIView {
+        let container = UIVisualEffectView(effect: {
+            let effect = UIGlassContainerEffect()
+            effect.spacing = 10
+            return effect
+        }())
+        container.translatesAutoresizingMaskIntoConstraints = false
+
+        let fieldGlass = UIVisualEffectView(effect: {
+            let effect = UIGlassEffect(style: .regular)
+            effect.isInteractive = true
+            return effect
+        }())
+        fieldGlass.cornerConfiguration = .capsule()
+        field.placeholder = "Search or enter a website"
+        field.font = .preferredFont(forTextStyle: .body)
+        field.keyboardType = .webSearch
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.returnKeyType = .go
+        field.clearButtonMode = .whileEditing
+        field.textAlignment = .center
+        field.delegate = self
+        field.translatesAutoresizingMaskIntoConstraints = false
+        fieldGlass.contentView.addSubview(field)
+        NSLayoutConstraint.activate([
+            field.leadingAnchor.constraint(equalTo: fieldGlass.contentView.leadingAnchor, constant: 18),
+            field.trailingAnchor.constraint(equalTo: fieldGlass.contentView.trailingAnchor, constant: -12),
+            field.centerYAnchor.constraint(equalTo: fieldGlass.contentView.centerYAnchor),
+        ])
+
+        back.addAction(UIAction { [weak self] _ in self?.web.goBack() }, for: .primaryActionTriggered)
+        forward.addAction(UIAction { [weak self] _ in self?.web.goForward() }, for: .primaryActionTriggered)
+        reload.addAction(UIAction { [weak self] _ in self?.web.reload() }, for: .primaryActionTriggered)
+
+        let row = UIStackView(arrangedSubviews: [back, forward, fieldGlass, reload])
+        row.spacing = 10
+        row.alignment = .fill
+        row.translatesAutoresizingMaskIntoConstraints = false
+        container.contentView.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: container.contentView.topAnchor),
+            row.bottomAnchor.constraint(equalTo: container.contentView.bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: container.contentView.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: container.contentView.trailingAnchor),
+            back.widthAnchor.constraint(equalTo: back.heightAnchor),
+            forward.widthAnchor.constraint(equalTo: forward.heightAnchor),
+            reload.widthAnchor.constraint(equalTo: reload.heightAnchor),
+        ])
+        return container
+    }
+
+    private func makeHint() {
+        hint.cornerConfiguration = .capsule()
+        hint.translatesAutoresizingMaskIntoConstraints = false
+        hint.alpha = 0
+        hint.isUserInteractionEnabled = false
+        let label = UILabel()
+        label.text = "Draw a box with the Pencil to snip"
+        label.font = .preferredFont(forTextStyle: .subheadline)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        hint.contentView.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: hint.contentView.topAnchor, constant: 10),
+            label.bottomAnchor.constraint(equalTo: hint.contentView.bottomAnchor, constant: -10),
+            label.leadingAnchor.constraint(equalTo: hint.contentView.leadingAnchor, constant: 18),
+            label.trailingAnchor.constraint(equalTo: hint.contentView.trailingAnchor, constant: -18),
+        ])
+    }
+
+    private static func glassButton(_ symbol: String) -> UIButton {
+        var config = UIButton.Configuration.glass()
+        config.image = UIImage(systemName: symbol)
+        config.cornerStyle = .capsule
+        return UIButton(configuration: config)
+    }
+
+    private func updateNavigation() {
+        back.isEnabled = web.canGoBack
+        forward.isEnabled = web.canGoForward
     }
 
     private func open(_ input: String) {
@@ -75,16 +181,31 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
         if let url { web.load(URLRequest(url: url)) }
     }
 
+    func textFieldDidBeginEditing(_ textField: UITextField) {
+        textField.textAlignment = .natural
+        textField.text = web.url?.absoluteString
+        textField.selectAll(nil)
+    }
+
+    func textFieldDidEndEditing(_ textField: UITextField) {
+        textField.textAlignment = .center
+        textField.text = web.url?.host()
+    }
+
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         open(textField.text ?? "")
         textField.resignFirstResponder()
         return true
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        updateNavigation()
+        if !field.isEditing { field.text = webView.url?.host() }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard let url = webView.url?.absoluteString else { return }
-        if !field.isEditing { field.text = url }
-        UserDefaults.standard.set(url, forKey: Self.lastURLKey)
+        updateNavigation()
+        if let url = webView.url?.absoluteString { UserDefaults.standard.set(url, forKey: Self.lastURLKey) }
     }
 
     @objc private func snipping(_ gesture: UIPanGestureRecognizer) {
@@ -99,8 +220,8 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
             guard let start = snipStart else { return }
             marquee.path = nil
             snipStart = nil
-            let area = rect(from: start, to: point)
-            guard area.width >= 24, area.height >= 24 else { return }
+            let area = rect(from: start, to: point).intersection(web.bounds)
+            guard !area.isNull, area.width >= 24, area.height >= 24 else { return }
             Task { await capture(area) }
         default:
             marquee.path = nil

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Reference, Target } from "./schema.ts";
@@ -16,7 +17,7 @@ export type Meta = {
   references: ReferenceFile[];
 };
 
-type Ext = "png" | "json" | "claimed" | "reply.txt" | "error.txt";
+type Ext = "png" | "json" | "claimed" | "reply.txt" | "error.txt" | "run";
 
 export function annotationStore(root: string) {
   const dir = path.join(root, ".annotations");
@@ -30,9 +31,20 @@ export function annotationStore(root: string) {
 
     claim: (id: string) => writeFile(file(id, "claimed"), new Date().toISOString(), { flag: "wx" }).then(() => true, () => false),
 
-    async add(meta: Omit<Meta, "references">, png: Buffer, references: Reference[]): Promise<{ id: string; meta: Meta }> {
+    async add(
+      clientId: string,
+      meta: Omit<Meta, "references">,
+      png: Buffer,
+      references: Reference[],
+    ): Promise<{ id: string; meta: Meta; isNew: boolean }> {
       await mkdir(dir, { recursive: true });
-      const id = meta.createdAt.replaceAll(":", "-").replace(".", "-");
+      const id = `${meta.createdAt.replaceAll(":", "-").replace(".", "-")}-${randomBytes(2).toString("hex")}`;
+      const seen = path.join(dir, `${clientId}.client`);
+      const isNew = await writeFile(seen, id, { flag: "wx" }).then(() => true, () => false);
+      if (!isNew) {
+        const existing = (await readFile(seen, "utf8")).trim();
+        return { id: existing, meta: await this.meta(existing), isNew: false };
+      }
       const refs = await Promise.all(
         references.map(async (ref, i) => {
           const base = path.join(dir, `${id}.ref-${i + 1}`);
@@ -44,7 +56,7 @@ export function annotationStore(root: string) {
       const full: Meta = { ...meta, references: refs };
       await writeFile(file(id, "png"), png);
       await writeFile(file(id, "json"), JSON.stringify(full, null, 2));
-      return { id, meta: full };
+      return { id, meta: full, isNew: true };
     },
 
     async meta(id: string): Promise<Meta> {
@@ -76,5 +88,7 @@ export function annotationStore(root: string) {
 
     finish: (id: string, summary: string) => writeFile(file(id, "reply.txt"), summary),
     fail: (id: string, error: string) => writeFile(file(id, "error.txt"), error),
+    setRun: (id: string, runId: string) => writeFile(file(id, "run"), runId),
+    run: (id: string) => readFile(file(id, "run"), "utf8").then((s) => s.trim(), () => null),
   };
 }

@@ -1,11 +1,12 @@
 import type { Target } from "./schema.ts";
+import { PROMPT_START } from "./t3.ts";
 import type { Meta } from "./store.ts";
 
 const where = (t: Target) => `\`${t.selector}\` (${t.label})`;
 
 export function describeAnnotation(imagePath: string, meta: Meta): string {
   const lines = [
-    `Pencil annotation from the iPad for ${meta.url} (viewport ${meta.viewport.width}x${meta.viewport.height}).`,
+    `${PROMPT_START} for ${meta.url} (viewport ${meta.viewport.width}x${meta.viewport.height}).`,
     "",
     `Read the screenshot at ${imagePath}. The red ink is my markup: circles, arrows, strike-throughs and handwritten instructions.`,
   ];
