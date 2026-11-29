@@ -7,7 +7,8 @@ type Sticker = { refId: string; box: Rect; el: HTMLDivElement };
 
 type DraftItem = { kind: "stroke"; stroke: Stroke; path: SVGPathElement } | { kind: "ref"; sticker: Sticker };
 
-type SavedJob = { id: string; path: string; regions: Target[]; strokes: Stroke[] };
+type GhostSticker = { image: string; box: Rect; label: string };
+type SavedJob = { id: string; path: string; regions: Target[]; strokes: Stroke[]; stickers: GhostSticker[] };
 type TrackedJob = SavedJob & { view: JobView; finishedAt: number | null };
 
 type ReferenceDetail = { refId: string; image: string; x: number; y: number; width: number; height: number };
@@ -102,6 +103,10 @@ svg { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: no
 .sticker span { position: absolute; top: -13px; left: -10px; font-size: 12px; font-weight: 800; color: #fff; background: #bf5af2; border-radius: 8px; padding: 3px 7px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
 .sticker.lifted { transform: scale(1.02); box-shadow: 0 20px 44px rgba(0,0,0,.45); }
 .sticker.leaving { opacity: 0; transform: scale(.8); }
+.sticker.ghosted { pointer-events: none; border-color: rgba(142, 142, 147, .8); box-shadow: 0 8px 22px rgba(0,0,0,.2); opacity: .5; filter: grayscale(1); }
+.sticker.ghosted span { background: #8e8e93; }
+.sticker.ghosted.settled { pointer-events: auto; cursor: pointer; }
+.capturing .sticker.ghosted { visibility: hidden; }
 .status { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; font-size: 13px; background: #1c1c1e; color: #fff; border-radius: 10px; padding: 8px 12px; max-width: min(360px, calc(100vw - 32px)); box-shadow: 0 4px 16px rgba(0,0,0,.25); pointer-events: none; }
 .status.failed { background: #ff453a; }
 .status[hidden] { display: none; }
@@ -394,7 +399,14 @@ function mount() {
       const regions = [...shots.map((shot) => shot.target), ...references.map((ref) => ref.target)].filter(
         (t): t is Target => t !== null,
       );
-      jobs.push({ id: view.id, path: location.pathname, regions, strokes, view, finishedAt: null });
+      const ghostStickers = await Promise.all(
+        stickers.map(async (sticker, i) => ({
+          image: await shrink(sticker.el.querySelector("img")!.src).catch(() => sticker.el.querySelector("img")!.src),
+          box: sticker.box,
+          label: `REF ${i + 1}`,
+        })),
+      );
+      jobs.push({ id: view.id, path: location.pathname, regions, strokes, stickers: ghostStickers, view, finishedAt: null });
       saveJobs(jobs);
       removeDraftItems(items);
       status.hidden = true;
@@ -433,7 +445,9 @@ function mount() {
     schedulePoll();
   }
 
-  const jobNodes = new Map<string, { group: SVGGElement; ghost: SVGGElement; boxes: HTMLDivElement[]; pill: HTMLDivElement }>();
+  type JobNodes = { group: SVGGElement; ghost: SVGGElement; boxes: HTMLDivElement[]; stickers: HTMLDivElement[]; pill: HTMLDivElement };
+  const jobNodes = new Map<string, JobNodes>();
+  const tappable = (nodes: JobNodes) => [...nodes.boxes, ...nodes.stickers, nodes.pill];
 
   function dismissTarget(e: Event) {
     const hit = e.composedPath().find((node) => node instanceof HTMLElement && node.dataset.dismiss);
@@ -448,10 +462,10 @@ function mount() {
     const nodes = jobNodes.get(id);
     if (!nodes) return;
     jobNodes.delete(id);
-    for (const el of [...nodes.boxes, nodes.pill]) el.classList.add("leaving");
+    for (const el of tappable(nodes)) el.classList.add("leaving");
     nodes.group.remove();
     window.setTimeout(() => {
-      for (const el of [...nodes.boxes, nodes.pill]) el.remove();
+      for (const el of tappable(nodes)) el.remove();
     }, 350);
   }
   let frame = 0;
@@ -467,7 +481,7 @@ function mount() {
     for (const [id, nodes] of jobNodes) {
       if (here.some((job) => job.id === id)) continue;
       nodes.group.remove();
-      for (const el of [...nodes.boxes, nodes.pill]) el.remove();
+      for (const el of tappable(nodes)) el.remove();
       jobNodes.delete(id);
     }
     for (const job of here) paintJob(job);
@@ -491,18 +505,38 @@ function mount() {
       const boxes = job.regions.map(() => document.createElement("div"));
       const pill = document.createElement("div");
       pill.innerHTML = `<span class="icon"></span><span class="text"></span><span class="hint">Tap to dismiss</span>`;
-      for (const el of [...boxes, pill]) {
+      const stickers = job.stickers.map((ghosted) => {
+        const el = document.createElement("div");
+        el.className = "sticker ghosted";
+        const img = document.createElement("img");
+        img.src = ghosted.image;
+        const label = document.createElement("span");
+        label.textContent = ghosted.label;
+        el.append(img, label);
+        el.style.width = `${ghosted.box.width}px`;
+        el.style.height = `${ghosted.box.height}px`;
+        return el;
+      });
+      nodes = { group, ghost, boxes, stickers, pill };
+      for (const el of tappable(nodes)) {
         el.dataset.dismiss = job.id;
         el.addEventListener("click", () => dismissJob(job.id));
       }
       pins.append(...boxes, pill);
-      nodes = { group, ghost, boxes, pill };
+      stickersLayer.prepend(...stickers);
       jobNodes.set(job.id, nodes);
     }
     const { state, text } = job.view;
     const rects = job.regions.map(locate);
     const shift = job.regions[0] ? anchorShift(job.regions[0]) : { x: 0, y: 0 };
     nodes.ghost.setAttribute("transform", `translate(${shift.x - window.scrollX} ${shift.y - window.scrollY})`);
+    const settled = state === "done" || state === "failed";
+    nodes.stickers.forEach((el, i) => {
+      const { box } = job.stickers[i];
+      el.style.left = `${box.x + shift.x}px`;
+      el.style.top = `${box.y + shift.y}px`;
+      el.classList.toggle("settled", settled);
+    });
     nodes.boxes.forEach((box, i) => placeBox(box, rects[i], state));
     if (!nodes.pill.classList.contains(state)) nodes.pill.className = `pill ${state}`;
     const label = nodes.pill.querySelector(".text")!;
@@ -574,6 +608,18 @@ function scrollToShow(box: Rect) {
   window.scrollTo({ left: window.scrollX, top, behavior: "instant" });
 }
 
+async function shrink(src: string, width = 360): Promise<string> {
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  const scale = Math.min(1, width / img.naturalWidth);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(img.naturalWidth * scale);
+  canvas.height = Math.round(img.naturalHeight * scale);
+  canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.7);
+}
+
 function nextPaint() {
   return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 }
@@ -582,14 +628,14 @@ function loadJobs(): TrackedJob[] {
   try {
     const saved = JSON.parse(localStorage.getItem(JOBS_KEY) ?? "[]") as SavedJob[];
     if (!Array.isArray(saved)) return [];
-    return saved.map((job) => ({ ...job, path: job.path ?? "/", view: { id: job.id, state: "waiting", text: "Checking…" }, finishedAt: null }));
+    return saved.map((job) => ({ ...job, path: job.path ?? "/", stickers: job.stickers ?? [], view: { id: job.id, state: "waiting", text: "Checking…" }, finishedAt: null }));
   } catch {
     return [];
   }
 }
 
 function saveJobs(jobs: TrackedJob[]) {
-  const saved: SavedJob[] = jobs.map(({ id, path, regions, strokes }) => ({ id, path, regions, strokes }));
+  const saved: SavedJob[] = jobs.map(({ id, path, regions, strokes, stickers }) => ({ id, path, regions, strokes, stickers }));
   try {
     localStorage.setItem(JOBS_KEY, JSON.stringify(saved));
   } catch {}
