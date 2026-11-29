@@ -1,3 +1,4 @@
 /build/
 /PencilBrowser.xcodeproj/
 /PencilBrowser/Info.plist
+/PencilBrowser/overlay.js

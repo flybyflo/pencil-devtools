@@ -3,7 +3,8 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { annotationStore } from "../src/pencil/store.ts";
+import { describeAnnotation } from "../relay/prompt.ts";
+import { annotationStore } from "../relay/store.ts";
 
 const root = path.resolve(process.argv[2] ?? process.cwd());
 const store = annotationStore(root);
@@ -25,14 +26,16 @@ Returns "no annotation" on timeout; call it again to keep waiting.`,
       const claimed = await store.claimOldest();
       if (claimed) {
         const { id, meta } = claimed;
-        const png = await readFile(store.imagePath(id));
+        const image = async (file: string) => ({
+          type: "image" as const,
+          data: (await readFile(file)).toString("base64"),
+          mimeType: "image/png",
+        });
         return {
           content: [
-            {
-              type: "text" as const,
-              text: `Annotation ${id}\nPage: ${meta.url} (viewport ${meta.viewport.width}x${meta.viewport.height})\nImage file: ${store.imagePath(id)}\nRed ink is the user's markup and handwriting.`,
-            },
-            { type: "image" as const, data: png.toString("base64"), mimeType: "image/png" },
+            { type: "text" as const, text: `Annotation ${id}\n${describeAnnotation(store.imagePath(id), meta)}` },
+            await image(store.imagePath(id)),
+            ...(await Promise.all(meta.references.map((ref) => image(ref.image)))),
           ],
         };
       }

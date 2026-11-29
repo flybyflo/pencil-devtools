@@ -4,16 +4,19 @@ import SwiftUI
 struct PencilBrowserApp: App {
     var body: some Scene {
         WindowGroup {
-            PencilWebView(url: Self.devServerURL)
+            BrowserView()
                 .ignoresSafeArea()
                 .statusBarHidden()
                 .persistentSystemOverlays(.hidden)
+                .defersSystemGestures(on: .trailing)
         }
     }
+}
 
-    static let devServerURL: URL = {
-        let raw = Bundle.main.object(forInfoDictionaryKey: "PencilURL") as? String ?? ""
-        guard let url = URL(string: raw) else { fatalError("PencilURL in Info.plist is not a URL: \(raw)") }
-        return url
-    }()
+struct BrowserView: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> BrowserViewController {
+        BrowserViewController(relay: RelayClient.fromInfoPlist())
+    }
+
+    func updateUIViewController(_ controller: BrowserViewController, context: Context) {}
 }

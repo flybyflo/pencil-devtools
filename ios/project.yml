@@ -9,7 +9,8 @@ settings:
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "6.0"
     TARGETED_DEVICE_FAMILY: "2"
-    PENCIL_URL: http://192.168.1.20:3000
+    PENCIL_RELAY: http://127.0.0.1:4848
+    PENCIL_TOKEN: ""
 targets:
   PencilBrowser:
     type: application
@@ -19,7 +20,8 @@ targets:
       path: PencilBrowser/Info.plist
       properties:
         CFBundleDisplayName: Pencil
-        PencilURL: $(PENCIL_URL)
+        PencilRelay: $(PENCIL_RELAY)
+        PencilToken: $(PENCIL_TOKEN)
         UILaunchScreen: {}
         UIStatusBarHidden: true
         UIRequiresFullScreen: true
@@ -28,7 +30,6 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSLocalNetworkUsageDescription: Loads your Next.js dev server from this Mac.
+        NSLocalNetworkUsageDescription: Loads your dev server and talks to the pencil relay on your Mac.
         NSAppTransportSecurity:
-          NSAllowsArbitraryLoadsInWebContent: true
-          NSAllowsLocalNetworking: true
+          NSAllowsArbitraryLoads: true
