@@ -25,7 +25,6 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
     private var queueReveal: CGFloat = 0
 
     private var captures: [String: Data] = [:]
-    private var zoomBeforeCapture: (scale: CGFloat, offset: CGPoint)?
     private var snips: [String: Snip] = [:]
     private var feedback: UICanvasFeedbackGenerator?
 
@@ -361,9 +360,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         Task {
             do {
                 let reply: Any = switch type {
-                case "capture": try await capture()
-                case "zoomOut": zoomOutForCapture()
-                case "restoreZoom": restoreZoomAfterCapture()
+                case "capture": try await capture(json["rect"] as? [String: Any] ?? [:])
                 case "send": try await send(json)
                 case "status": try await status(json["ids"] as? [String] ?? [])
                 default: throw RelayError(errorDescription: "Unknown message \(type)")
@@ -376,24 +373,26 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         }
     }
 
-    private func zoomOutForCapture() -> [String: Any] {
-        let scrollView = web.scrollView
-        guard zoomBeforeCapture == nil, scrollView.zoomScale > scrollView.minimumZoomScale + 0.01 else { return [:] }
-        zoomBeforeCapture = (scrollView.zoomScale, scrollView.contentOffset)
-        scrollView.setZoomScale(scrollView.minimumZoomScale, animated: false)
-        return [:]
-    }
-
-    private func restoreZoomAfterCapture() -> [String: Any] {
-        guard let saved = zoomBeforeCapture else { return [:] }
-        zoomBeforeCapture = nil
-        web.scrollView.setZoomScale(saved.scale, animated: false)
-        web.scrollView.setContentOffset(saved.offset, animated: false)
-        return [:]
-    }
-
-    private func capture() async throws -> [String: Any] {
-        let image = try await web.takeSnapshot(configuration: nil)
+    private func capture(_ rect: [String: Any]) async throws -> [String: Any] {
+        let number = { (key: String) in (rect[key] as? NSNumber)?.doubleValue ?? 0 }
+        let area = CGRect(x: number("x"), y: number("y"), width: number("width"), height: number("height"))
+        guard area.width > 0, area.height > 0 else { throw RelayError(errorDescription: "Nothing to capture") }
+        let config = WKPDFConfiguration()
+        config.rect = area
+        let pdf = try await web.pdf(configuration: config)
+        guard let provider = CGDataProvider(data: pdf as CFData),
+              let page = CGPDFDocument(provider)?.page(at: 1)
+        else { throw RelayError(errorDescription: "Could not render the screenshot") }
+        let box = page.getBoxRect(.mediaBox)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let image = UIGraphicsImageRenderer(size: box.size, format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: box.size))
+            context.cgContext.translateBy(x: 0, y: box.height)
+            context.cgContext.scaleBy(x: 1, y: -1)
+            context.cgContext.drawPDFPage(page)
+        }
         guard let png = image.pngData() else { throw RelayError(errorDescription: "Could not encode the screenshot") }
         let id = UUID().uuidString
         captures[id] = png

@@ -14,9 +14,7 @@ type TrackedJob = SavedJob & { view: JobView; finishedAt: number | null };
 type ReferenceDetail = { refId: string; image: string; x: number; y: number; width: number; height: number };
 
 type BridgeMessage =
-  | { type: "capture" }
-  | { type: "zoomOut" }
-  | { type: "restoreZoom" }
+  | { type: "capture"; rect: Rect }
   | {
       type: "send";
       clientId: string;
@@ -83,7 +81,7 @@ svg { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 214748
   display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
   max-width: min(380px, calc(100vw - 32px)); pointer-events: none;
 }
-.capturing .stack .pill { visibility: hidden; }
+.capturing .stack .pill, .capturing .status { visibility: hidden; }
 .pill {
   position: relative; display: flex; align-items: center; gap: 9px;
   max-width: min(360px, calc(100vw - 16px)); padding: 9px 14px 9px 11px; border-radius: 18px;
@@ -357,11 +355,7 @@ function mount() {
     const arrow = strokes.find((stroke) => inside(stroke[0]) && !inside(stroke[stroke.length - 1]));
     if (!arrow) return null;
     const tip = arrow[arrow.length - 1];
-    const previous = sticker.el.style.visibility;
-    sticker.el.style.visibility = "hidden";
-    const el = dropTarget(host, tip.x - window.scrollX, tip.y - window.scrollY);
-    sticker.el.style.visibility = previous;
-    return targetFor(el);
+    return targetFor(pickSection(elementsIn(host, { x: tip.x, y: tip.y, width: 1, height: 1 })));
   }
 
   async function send() {
@@ -386,24 +380,17 @@ function mount() {
       const shots: { captureId: string; scrollY: number; target: Target | null }[] = [];
       const stickerTargets = new Map<Sticker, Target | null>();
       root.classList.add("capturing");
-      await call({ type: "zoomOut" });
       await nextPaint();
-      const start = { left: window.scrollX, top: window.scrollY };
-      const groups = groupByScreen(items);
-      if (groups.length > 1) showStatus(`Capturing ${groups.length} screenshots…`);
       try {
-        for (const group of groups) {
-          scrollToShow(boundsOfItems(group));
-          await nextPaint();
+        for (const group of groupByScreen(items)) {
+          const area = captureArea(boundsOfItems(group));
           const groupStrokes = group.flatMap((item) => (item.kind === "stroke" ? [item.stroke] : []));
           const notes = groupStrokes.filter((stroke) => !onSticker(stroke[0]));
           for (const item of group) if (item.kind === "ref") stickerTargets.set(item.sticker, stickerTarget(item.sticker, strokes));
-          const { captureId } = await call<{ captureId: string }>({ type: "capture" });
-          shots.push({ captureId, scrollY: window.scrollY, target: notes.length > 0 ? inkTarget(host, notes) : null });
+          const { captureId } = await call<{ captureId: string }>({ type: "capture", rect: area });
+          shots.push({ captureId, scrollY: area.y, target: notes.length > 0 ? inkTarget(host, notes) : null });
         }
       } finally {
-        window.scrollTo({ ...start, behavior: "instant" });
-        await call({ type: "restoreZoom" }).catch(() => undefined);
         root.classList.remove("capturing");
       }
       const references = stickers.map((sticker) => ({ refId: sticker.refId, target: stickerTargets.get(sticker) ?? null }));
@@ -646,19 +633,19 @@ function groupByScreen(items: DraftItem[]): DraftItem[][] {
   for (const item of sorted) {
     const box = boxOf(item);
     const current = groups.at(-1);
-    const fits = current && box.y + box.height - current.top <= window.innerHeight - SCREEN_MARGIN;
+    const fits = current && box.y + box.height - current.top <= document.documentElement.clientHeight - SCREEN_MARGIN;
     if (current && (fits || groups.length === MAX_SHOTS)) current.items.push(item);
     else groups.push({ top: box.y, items: [item] });
   }
   return groups.map((group) => group.items);
 }
 
-function scrollToShow(box: Rect) {
-  const visible = box.y >= window.scrollY && box.y + box.height <= window.scrollY + window.innerHeight;
-  if (visible) return;
-  const maxTop = document.documentElement.scrollHeight - window.innerHeight;
-  const top = clamp(box.y + box.height / 2 - window.innerHeight / 2, 0, maxTop);
-  window.scrollTo({ left: window.scrollX, top, behavior: "instant" });
+function captureArea(box: Rect): Rect {
+  const width = document.documentElement.clientWidth;
+  const height = document.documentElement.clientHeight;
+  const pageHeight = Math.max(document.body.scrollHeight + document.body.offsetTop, height);
+  const y = clamp(box.y + box.height / 2 - height / 2, 0, pageHeight - height);
+  return { x: 0, y, width, height };
 }
 
 async function shrink(src: string, width = 360): Promise<string> {
@@ -795,23 +782,11 @@ function targetFor(el: Element, region?: Rect): Target {
   return target;
 }
 
-function hitElements(host: Element, x: number, y: number) {
-  return document
-    .elementsFromPoint(x, y)
-    .filter((el) => el !== host && el !== document.documentElement && el !== document.body);
-}
-
 function inkTarget(host: Element, strokes: Stroke[]): Target {
   const points = strokes.flat();
   const box = bounds(points);
-  const step = Math.max(1, Math.floor(points.length / 48));
-  const samples = [...points.filter((_, i) => i % step === 0), { x: box.x + box.width / 2, y: box.y + box.height / 2 }];
-  const candidates = new Set<Element>();
-  for (const p of samples) {
-    for (const el of hitElements(host, p.x - window.scrollX, p.y - window.scrollY)) candidates.add(el);
-  }
   let best: { el: Element; score: number } | null = null;
-  for (const el of candidates) {
+  for (const el of elementsIn(host, box)) {
     const score = overlap(docRect(el), box);
     if (!best || score > best.score) best = { el, score };
   }
@@ -819,9 +794,29 @@ function inkTarget(host: Element, strokes: Stroke[]): Target {
   return best.score >= 0.3 ? targetFor(best.el) : targetFor(best.el, box);
 }
 
-function dropTarget(host: Element, x: number, y: number): Element {
-  const hits = hitElements(host, x, y);
-  return hits.find((el) => el.localName !== "main" && el.clientHeight >= 60 && el.clientWidth >= 120) ?? hits[0] ?? document.body;
+function pickSection(innermostFirst: Element[]): Element {
+  return (
+    innermostFirst.find((el) => el.localName !== "main" && el.clientHeight >= 60 && el.clientWidth >= 120) ??
+    innermostFirst[0] ??
+    document.body
+  );
+}
+
+function elementsIn(host: Element, area: Rect): Element[] {
+  return [...document.body.querySelectorAll("*")]
+    .filter((el) => !host.contains(el))
+    .map((el) => ({ el, box: docRect(el) }))
+    .filter(
+      ({ box }) =>
+        box.width > 0 &&
+        box.height > 0 &&
+        box.x < area.x + area.width &&
+        box.x + box.width > area.x &&
+        box.y < area.y + area.height &&
+        box.y + box.height > area.y,
+    )
+    .sort((a, b) => a.box.width * a.box.height - b.box.width * b.box.height)
+    .map(({ el }) => el);
 }
 
 function bounds(points: { x: number; y: number }[]): Rect {
