@@ -30,6 +30,7 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
     private lazy var appliedDesktopSites = settings.desktopSites
     private let hint = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let marquee = CAShapeLayer()
+    private let snip = UIPanGestureRecognizer()
     private var snipStart: CGPoint?
     private static let lastURLKey = "referenceURL"
 
@@ -46,14 +47,13 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
         web.scrollView.contentInset.bottom = 84
         web.scrollView.verticalScrollIndicatorInsets.bottom = 84
         web.scrollView.bottomEdgeEffect.style = .soft
-        web.scrollView.panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         web.translatesAutoresizingMaskIntoConstraints = false
         let refresh = UIRefreshControl()
         refresh.addAction(UIAction { [weak self] _ in self?.web.reload() }, for: .valueChanged)
         web.scrollView.refreshControl = refresh
         addSubview(web)
 
-        let snip = UIPanGestureRecognizer(target: self, action: #selector(snipping(_:)))
+        snip.addTarget(self, action: #selector(snipping(_:)))
         snip.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
         web.addGestureRecognizer(snip)
 
@@ -86,6 +86,7 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
         ])
 
         updateNavigation()
+        keepPencilForSnipping()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -183,6 +184,17 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
         config.image = UIImage(systemName: symbol)
         config.cornerStyle = .capsule
         return UIButton(configuration: config)
+    }
+
+    private func keepPencilForSnipping() {
+        let fingers = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        func walk(_ view: UIView) {
+            for recognizer in view.gestureRecognizers ?? [] where recognizer !== snip {
+                recognizer.allowedTouchTypes = fingers
+            }
+            view.subviews.forEach(walk)
+        }
+        walk(web)
     }
 
     private func updateNavigation() {
@@ -284,11 +296,13 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         updateNavigation()
+        keepPencilForSnipping()
         if !field.isEditing { field.text = webView.url?.host() }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         updateNavigation()
+        keepPencilForSnipping()
         webView.scrollView.refreshControl?.endRefreshing()
         if let url = webView.url?.absoluteString { UserDefaults.standard.set(url, forKey: Self.lastURLKey) }
     }
