@@ -72,19 +72,24 @@ svg { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: no
   animation: sweep 1.8s linear infinite;
 }
 .box.waiting::before { opacity: .55; }
-.box.done, .box.failed { pointer-events: auto; cursor: pointer; animation: settle .55s cubic-bezier(.34, 1.56, .64, 1); }
-.box.done { background: rgba(var(--tint), .1); }
+.box.flash { background: rgba(var(--tint), .12); animation: flash 1.5s ease forwards; }
+@keyframes flash { 0% { opacity: 0; transform: scale(1.02); } 15% { opacity: 1; transform: none; } 70% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes sweep { from { background-position: 150% 0; } to { background-position: -150% 0; } }
-@keyframes settle { from { transform: scale(1.025); } }
 @keyframes spin { to { transform: rotate(360deg); } }
+.stack {
+  position: fixed; right: 16px; bottom: 16px; z-index: 2147483647;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  max-width: min(380px, calc(100vw - 32px)); pointer-events: none;
+}
+.capturing .stack .pill { visibility: hidden; }
 .pill {
-  position: fixed; display: flex; align-items: center; gap: 9px;
+  position: relative; display: flex; align-items: center; gap: 9px;
   max-width: min(360px, calc(100vw - 16px)); padding: 9px 14px 9px 11px; border-radius: 18px;
   font-size: 13px; line-height: 1.35; color: #fff; text-shadow: 0 1px 1px rgba(0,0,0,.18);
   background: linear-gradient(180deg, rgba(var(--tint), .62), rgba(var(--tint), .42));
   -webkit-backdrop-filter: blur(22px) saturate(190%); backdrop-filter: blur(22px) saturate(190%);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.55), inset 0 0 0 .5px rgba(255,255,255,.35), 0 10px 30px rgba(0,0,0,.22), 0 2px 6px rgba(0,0,0,.12);
-  pointer-events: none; transition: opacity .35s, transform .35s;
+  pointer-events: auto; cursor: pointer; transition: opacity .35s, transform .35s;
 }
 .pill .icon { flex: none; display: grid; place-items: center; width: 16px; height: 16px; font-size: 12px; font-weight: 800; }
 .pill.waiting .icon::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #fff; opacity: .8; }
@@ -92,9 +97,8 @@ svg { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: no
 .pill.done .icon::before { content: "✓"; }
 .pill.failed .icon::before { content: "!"; }
 .pill .text { flex: 1; }
-.pill .hint { display: none; flex: none; font-size: 11px; opacity: .78; }
-.pill.done, .pill.failed { pointer-events: auto; cursor: pointer; }
-.pill.done .hint, .pill.failed .hint { display: inline; }
+.pill .hint { flex: none; font-size: 11px; opacity: .78; }
+.pill .hint:empty { display: none; }
 .box.leaving, .pill.leaving { opacity: 0; transform: scale(.96); }
 .stickers { position: fixed; left: 0; top: 0; width: 0; height: 0; z-index: 2147483645; }
 .sticker { position: absolute; border-radius: 16px; border: 3px solid #bf5af2; background: #1c1c1e; box-shadow: 0 12px 32px rgba(0,0,0,.35); touch-action: none; pointer-events: auto; transition: box-shadow .15s, transform .15s, opacity .2s; }
@@ -104,9 +108,8 @@ svg { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: no
 .sticker.leaving { opacity: 0; transform: scale(.8); }
 .sticker.ghosted { pointer-events: none; border-color: rgba(142, 142, 147, .8); box-shadow: 0 8px 22px rgba(0,0,0,.2); opacity: .5; filter: grayscale(1); }
 .sticker.ghosted span { background: #8e8e93; }
-.sticker.ghosted.settled { pointer-events: auto; cursor: pointer; }
 .capturing .sticker.ghosted { visibility: hidden; }
-.status { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; font-size: 13px; background: #1c1c1e; color: #fff; border-radius: 10px; padding: 8px 12px; max-width: min(360px, calc(100vw - 32px)); box-shadow: 0 4px 16px rgba(0,0,0,.25); pointer-events: none; }
+.status { font-size: 13px; background: #1c1c1e; color: #fff; border-radius: 10px; padding: 8px 12px; max-width: min(360px, calc(100vw - 32px)); box-shadow: 0 4px 16px rgba(0,0,0,.25); pointer-events: none; }
 .status.failed { background: #ff453a; }
 .status[hidden] { display: none; }
 `;
@@ -133,7 +136,7 @@ function mount() {
       <svg class="jobs"></svg>
       <svg><g class="layer"></g></svg>
       <div class="pins"></div>
-      <div class="status" hidden></div>
+      <div class="stack"><div class="status" hidden></div></div>
     </div>`;
   document.documentElement.appendChild(host);
 
@@ -144,6 +147,7 @@ function mount() {
   const jobsSvg = $<SVGSVGElement>(".jobs");
   const pins = $<HTMLDivElement>(".pins");
   const status = $<HTMLDivElement>(".status");
+  const stack = $<HTMLDivElement>(".stack");
 
   let drawing: { pointerId: number; points: Point[]; path: SVGPathElement; d: string; pressure: number } | null = null;
   let draft: DraftItem[] = [];
@@ -176,11 +180,11 @@ function mount() {
   }
 
   function onPointerDown(e: PointerEvent) {
-    const tapped = dismissTarget(e);
+    const tapped = tappedJob(e);
     if (tapped && e.pointerType === "pen") {
       e.preventDefault();
       e.stopPropagation();
-      dismissJob(tapped);
+      tapJob(tapped);
       return;
     }
     if (!e.isTrusted || drawing || sending || e.pointerType !== "pen") return;
@@ -452,13 +456,28 @@ function mount() {
     schedulePoll();
   }
 
-  type JobNodes = { group: SVGGElement; ghost: SVGGElement; boxes: HTMLDivElement[]; stickers: HTMLDivElement[]; pill: HTMLDivElement };
+  type JobNodes = {
+    group: SVGGElement;
+    ghost: SVGGElement;
+    boxes: HTMLDivElement[];
+    stickers: HTMLDivElement[];
+    pill: HTMLDivElement;
+    flashUntil: number | null;
+  };
   const jobNodes = new Map<string, JobNodes>();
-  const tappable = (nodes: JobNodes) => [...nodes.boxes, ...nodes.stickers, nodes.pill];
+  const elementsOf = (nodes: JobNodes) => [...nodes.boxes, ...nodes.stickers, nodes.pill];
 
-  function dismissTarget(e: Event) {
-    const hit = e.composedPath().find((node) => node instanceof HTMLElement && node.dataset.dismiss);
-    return hit instanceof HTMLElement ? hit.dataset.dismiss : undefined;
+  function tappedJob(e: Event) {
+    const hit = e.composedPath().find((node) => node instanceof HTMLElement && node.dataset.job);
+    return hit instanceof HTMLElement ? hit.dataset.job : undefined;
+  }
+
+  function tapJob(id: string) {
+    const job = jobs.find((j) => j.id === id);
+    if (!job) return;
+    if (job.finishedAt !== null) return dismissJob(id);
+    const anchor = job.regions[0] && findAnchor(job.regions[0]);
+    anchor?.scrollIntoView({ block: "center", behavior: "smooth" });
   }
 
   function dismissJob(id: string) {
@@ -469,10 +488,10 @@ function mount() {
     const nodes = jobNodes.get(id);
     if (!nodes) return;
     jobNodes.delete(id);
-    for (const el of tappable(nodes)) el.classList.add("leaving");
+    for (const el of elementsOf(nodes)) el.classList.add("leaving");
     nodes.group.remove();
     window.setTimeout(() => {
-      for (const el of tappable(nodes)) el.remove();
+      for (const el of elementsOf(nodes)) el.remove();
     }, 350);
   }
   let frame = 0;
@@ -488,7 +507,7 @@ function mount() {
     for (const [id, nodes] of jobNodes) {
       if (here.some((job) => job.id === id)) continue;
       nodes.group.remove();
-      for (const el of tappable(nodes)) el.remove();
+      for (const el of elementsOf(nodes)) el.remove();
       jobNodes.delete(id);
     }
     for (const job of here) paintJob(job);
@@ -510,7 +529,7 @@ function mount() {
       jobsSvg.append(group);
       const boxes = job.regions.map(() => document.createElement("div"));
       const pill = document.createElement("div");
-      pill.innerHTML = `<span class="icon"></span><span class="text"></span><span class="hint">Tap to dismiss</span>`;
+      pill.innerHTML = `<span class="icon"></span><span class="text"></span><span class="hint"></span>`;
       const stickers = job.stickers.map((ghosted) => {
         const el = document.createElement("div");
         el.className = "sticker ghosted";
@@ -523,31 +542,46 @@ function mount() {
         el.style.height = `${ghosted.box.height}px`;
         return el;
       });
-      nodes = { group, ghost, boxes, stickers, pill };
-      for (const el of tappable(nodes)) {
-        el.dataset.dismiss = job.id;
-        el.addEventListener("click", () => dismissJob(job.id));
-      }
-      pins.append(...boxes, pill);
+      nodes = { group, ghost, boxes, stickers, pill, flashUntil: null };
+      pill.dataset.job = job.id;
+      pill.addEventListener("click", () => tapJob(job.id));
+      pins.append(...boxes);
+      stack.append(pill);
       stickersLayer.prepend(...stickers);
       jobNodes.set(job.id, nodes);
     }
     const { state, text } = job.view;
-    const rects = job.regions.map(locate);
-    const shift = job.regions[0] ? anchorShift(job.regions[0]) : { x: 0, y: 0 };
-    nodes.ghost.setAttribute("transform", `translate(${shift.x - window.scrollX} ${shift.y - window.scrollY})`);
     const settled = state === "done" || state === "failed";
+    if (settled && nodes.flashUntil === null) {
+      nodes.flashUntil = Date.now() + 1500;
+      window.setTimeout(wake, 1550);
+    }
+    const flashing = nodes.flashUntil !== null && Date.now() < nodes.flashUntil;
+
+    const first = job.regions[0];
+    const shift = first ? anchorShift(first) : { x: 0, y: 0 };
+    const showGhost = !settled && shift !== null && (!first || !drifted(first));
+    nodes.group.style.display = showGhost ? "" : "none";
+    if (shift) nodes.ghost.setAttribute("transform", `translate(${shift.x - window.scrollX} ${shift.y - window.scrollY})`);
     nodes.stickers.forEach((el, i) => {
+      el.style.display = showGhost ? "" : "none";
+      if (!shift) return;
       const { box } = job.stickers[i];
       el.style.left = `${box.x + shift.x}px`;
       el.style.top = `${box.y + shift.y}px`;
-      el.classList.toggle("settled", settled);
     });
-    nodes.boxes.forEach((box, i) => placeBox(box, rects[i], state));
+    nodes.boxes.forEach((box, i) => {
+      const rect = (!settled || flashing) && locate(job.regions[i]);
+      box.style.display = rect ? "" : "none";
+      if (rect) placeBox(box, rect, settled ? `${state} flash` : state);
+    });
+
     if (!nodes.pill.classList.contains(state)) nodes.pill.className = `pill ${state}`;
     const label = nodes.pill.querySelector(".text")!;
     if (label.textContent !== text) label.textContent = text;
-    placeAbove(nodes.pill, rects[0] ?? { x: 16, y: 56, width: 0, height: 0 });
+    const hint = settled ? "Tap to dismiss" : first && findAnchor(first) ? "Tap to show" : "";
+    const hintEl = nodes.pill.querySelector(".hint")!;
+    if (hintEl.textContent !== hint) hintEl.textContent = hint;
   }
 
   const capture = { capture: true, passive: false } as const;
@@ -665,21 +699,14 @@ function drawPath(path: SVGPathElement, points: Point[]) {
   path.setAttribute("stroke-width", widthFor(avg).toFixed(2));
 }
 
-function placeBox(el: HTMLDivElement, box: Rect | undefined, state: JobView["state"]) {
-  if (!box) return;
+function placeBox(el: HTMLDivElement, box: Rect, modifiers: string) {
   const pad = 8;
-  if (!el.classList.contains(state)) el.className = `box ${state}`;
+  const className = `box ${modifiers}`;
+  if (el.className !== className) el.className = className;
   el.style.left = `${box.x - pad}px`;
   el.style.top = `${box.y - pad}px`;
   el.style.width = `${box.width + pad * 2}px`;
   el.style.height = `${box.height + pad * 2}px`;
-}
-
-function placeAbove(el: HTMLElement, box: Rect) {
-  const above = box.y - 14 > 40;
-  el.style.left = `${clamp(box.x - 6, 8, window.innerWidth - 200)}px`;
-  el.style.top = `${above ? box.y - 14 : box.y + 14}px`;
-  el.style.transform = above ? "translateY(-100%)" : "none";
 }
 
 const clamp = (n: number, min: number, max: number) => Math.min(Math.max(n, min), Math.max(min, max));
@@ -699,20 +726,39 @@ function query(selector: string) {
 
 const sameRect = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
+const elementOf = new WeakMap<Target, Element>();
+
+function findAnchor(t: Target): Element | null {
+  const remembered = elementOf.get(t);
+  if (remembered?.isConnected) return remembered;
+  const found = query(t.selector);
+  if (found) elementOf.set(t, found);
+  return found;
+}
+
 function anchorShift(t: Target) {
-  const el = query(t.selector);
-  if (!el) return { x: 0, y: 0 };
+  const el = findAnchor(t);
+  if (!el) return null;
   const now = docRect(el);
   return { x: now.x - t.anchor.x, y: now.y - t.anchor.y };
 }
 
-function locate(t: Target): Rect {
-  const el = query(t.selector);
-  if (el && sameRect(t.region, t.anchor)) {
+function drifted(t: Target) {
+  const el = findAnchor(t);
+  if (!el) return true;
+  const now = el.getBoundingClientRect();
+  const tolerance = (size: number) => Math.max(24, size * 0.25);
+  return Math.abs(now.height - t.anchor.height) > tolerance(t.anchor.height) || Math.abs(now.width - t.anchor.width) > tolerance(t.anchor.width);
+}
+
+function locate(t: Target): Rect | null {
+  const el = findAnchor(t);
+  if (!el) return null;
+  if (sameRect(t.region, t.anchor)) {
     const r = el.getBoundingClientRect();
     return { x: r.left, y: r.top, width: r.width, height: r.height };
   }
-  const shift = anchorShift(t);
+  const shift = anchorShift(t)!;
   return { ...t.region, x: t.region.x + shift.x - window.scrollX, y: t.region.y + shift.y - window.scrollY };
 }
 
@@ -738,7 +784,9 @@ function labelFor(el: Element): string {
 
 function targetFor(el: Element, region?: Rect): Target {
   const anchor = docRect(el);
-  return { selector: selectorFor(el), label: labelFor(el), anchor, region: region ?? anchor };
+  const target = { selector: selectorFor(el), label: labelFor(el), anchor, region: region ?? anchor };
+  elementOf.set(target, el);
+  return target;
 }
 
 function hitElements(host: Element, x: number, y: number) {
