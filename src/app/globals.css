@@ -120,6 +120,8 @@ h1 {
 .hero-swirl {
   display: block;
   will-change: transform;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 16%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 16%, #000 84%, transparent 100%);
   width: calc(100% + 80px);
   height: clamp(170px, 24vw, 260px);
   margin: 40px -40px -56px;
@@ -132,6 +134,8 @@ h1 {
 }
 .swirl-ring-reverse { stroke: #2a5fe0; }
 .swirl-figure { fill: #0b1a4a; }
+.swirl-shadow { fill: #0b1a4a; opacity: 0.18; }
+.swirl-specks { fill: #f3e9d2; }
 
 .hero-sky {
   position: absolute;
@@ -163,10 +167,11 @@ h1 {
 .hero-sub { display: block; margin-top: 0.25em; font-size: 0.55em; letter-spacing: -0.015em; color: var(--sky); }
 
 .faq { margin: 0 -40px; padding: 56px 40px; display: grid; border-bottom: var(--dash); }
-.faq-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 28px; }
+.faq-head { display: flex; flex-direction: column; align-items: flex-start; gap: 48px; margin-bottom: 28px; }
 .faq h2 { font-size: 32px; font-weight: 400; letter-spacing: -0.02em; margin: 0; }
 .stat {
-  flex: 0 1 440px;
+  align-self: center;
+  width: min(100%, 520px);
   display: grid;
   gap: 12px;
   padding: 16px 18px 12px;

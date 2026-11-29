@@ -103,19 +103,28 @@ const RINGS = Array.from({ length: 15 }, (_, i) => ({
   dash: `${5 + (i % 4) * 4} ${3 + (i % 3) * 3}`,
 }));
 
+const GROUND =
+  "M0 78Q500 6 1000 78V226C950 240 905 222 850 232S760 250 700 236S600 220 540 234S440 252 380 238S270 222 210 236S110 250 60 234S15 226 0 232Z";
+
+const SPECKS = Array.from({ length: 90 }, (_, i) => {
+  const r = (n: number) => Math.abs((Math.sin(i * 91.7 + n * 47.3) * 43758.5453) % 1);
+  const depth = r(2) ** 1.6;
+  return { x: r(1) * 1000, y: 236 + depth * 22, size: 0.6 + (1 - depth) * 1.8, opacity: 0.85 - depth * 0.6 };
+});
+
 function HeroSwirl() {
   return (
     <svg className="hero-swirl" viewBox="0 0 1000 260" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
       <defs>
         <clipPath id="swirl-ground">
-          <path d="M0 78Q500 6 1000 78V260H0Z" />
+          <path d={GROUND} />
         </clipPath>
         <filter id="swirl-brush" x="-5%" y="-5%" width="110%" height="110%">
           <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" seed="3" />
           <feDisplacementMap in="SourceGraphic" scale="7" />
         </filter>
       </defs>
-      <path d="M0 78Q500 6 1000 78V260H0Z" fill="#f3e9d2" />
+      <path d={GROUND} fill="#f3e9d2" filter="url(#swirl-brush)" />
       <g clipPath="url(#swirl-ground)">
         <g filter="url(#swirl-brush)">
           {RINGS.map(({ rx, width, dash }, i) => (
@@ -132,10 +141,17 @@ function HeroSwirl() {
           ))}
         </g>
       </g>
-      <g className="swirl-figure">
-        <ellipse cx="500" cy="192" rx="9" ry="2.5" opacity="0.25" />
-        <circle cx="500" cy="164" r="4" />
-        <path d="M495.5 170h9l-1.2 12h-2.3l-0.5 9h-1l-0.5-9h-2.3z" />
+      <g className="swirl-specks">
+        {SPECKS.map(({ x, y, size, opacity }) => (
+          <circle key={`${x}-${y}`} cx={x} cy={y} r={size} opacity={opacity} />
+        ))}
+      </g>
+      <ellipse cx="500" cy="192" rx="26" ry="5" className="swirl-shadow" />
+      <g className="swirl-figure" transform="translate(500 192) scale(2.6) translate(-500 -192)">
+        <rect x="497.5" y="181.5" width="1.9" height="10" rx="0.9" />
+        <rect x="500.6" y="181.5" width="1.9" height="10" rx="0.9" />
+        <path d="M495.4 171Q500 168.6 504.6 171L505.6 184H494.4Z" />
+        <circle cx="500" cy="165.3" r="3.6" />
       </g>
     </svg>
   );
@@ -218,8 +234,8 @@ export default function Home() {
 
       <section id="faq" className="faq">
         <div className="faq-head">
-          <h2>FAQ</h2>
           <BuildStat />
+          <h2>FAQ</h2>
         </div>
         {FAQS.map(([question, answer], i) => (
           <details key={question} open={i === 0}>
