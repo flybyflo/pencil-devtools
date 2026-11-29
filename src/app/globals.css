@@ -41,8 +41,8 @@ main {
   .plane-route { display: none; }
 }
 
-.topbar, .hero, .pricing, .faq { position: relative; }
-.topbar::after, .hero::after, .pricing::after, .faq::after {
+.topbar, .hero, .faq { position: relative; }
+.topbar::after, .hero::after, .faq::after {
   content: "";
   position: absolute;
   left: -5px;
@@ -162,80 +162,46 @@ h1 {
 }
 .hero-sub { display: block; margin-top: 0.25em; font-size: 0.55em; letter-spacing: -0.015em; color: var(--sky); }
 
-.pricing {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  margin: 0 -40px;
-  border-bottom: var(--dash);
-}
-.pricing-plan {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-  padding: 36px 40px 40px;
-  border-right: var(--dash);
-}
-.pricing-plan:last-child { border-right: 0; }
-.pricing-plan h2 { margin: 0; font-size: 14px; font-weight: 400; color: var(--muted); }
-.metric {
+.faq { margin: 0 -40px; padding: 56px 40px; display: grid; border-bottom: var(--dash); }
+.faq-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 28px; }
+.faq h2 { font-size: 32px; font-weight: 400; letter-spacing: -0.02em; margin: 0; }
+.stat {
+  flex: 0 1 440px;
   display: grid;
   gap: 12px;
-  padding: 14px 16px 12px;
-  border-radius: 16px;
-  color: #f4f4f6;
-  background: rgba(8, 11, 26, 0.82);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 14px 34px rgba(6, 12, 50, 0.35);
-}
-.metric-head { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; color: rgba(255, 255, 255, 0.78); }
-.metric-head > span:last-child { color: rgba(255, 255, 255, 0.45); }
-.metric-dot { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; vertical-align: 1px; }
-.metric-body { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 18px; }
-.metric-value { font-size: 28px; letter-spacing: -0.02em; line-height: 1; }
-.metric-value small { margin-left: 3px; font-size: 12px; letter-spacing: 0; color: rgba(255, 255, 255, 0.6); }
-.metric-delta {
-  display: inline-block;
-  margin-left: 8px;
-  padding: 2px 6px;
-  border-radius: 6px;
-  font-size: 11px;
-  letter-spacing: 0;
-  vertical-align: 4px;
-  color: #4ade80;
-  background: rgba(74, 222, 128, 0.14);
-}
-.metric-note { margin-top: 6px; font-size: 11px; color: rgba(255, 255, 255, 0.5); }
-.metric-chart { flex: 1 1 140px; max-width: 220px; height: 60px; overflow: visible; }
-.metric-guide { stroke: rgba(255, 255, 255, 0.18); stroke-width: 1; stroke-dasharray: 2 3; }
-.metric-tick { font-size: 7px; fill: rgba(255, 255, 255, 0.4); text-anchor: middle; }
-.plan-blurb { margin: 6px 0 0; font-size: 14px; color: var(--muted); }
-.price { font-size: 48px; font-weight: 400; letter-spacing: -0.03em; margin: 10px 0 0; }
-.price small { font-size: 16px; color: var(--muted); letter-spacing: 0; margin-left: 4px; }
-.pricing-plan ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; font-size: 15px; flex: 1; }
-.pricing-plan li::before { content: "—"; color: var(--sky); margin-right: 10px; }
-
-.pricing-plan button {
-  border: 0;
-  border-radius: 10px;
-  padding: 12px 20px;
-  font-size: 16px;
-  font-weight: 500;
-  color: var(--cobalt-deep);
-  background: #fff;
-  cursor: pointer;
-  transition: background 0.15s ease, transform 0.1s ease;
-}
-.pricing-plan button:hover { background: var(--cream); }
-.pricing-plan button:active { transform: scale(0.98); }
-.pricing-plan:last-child button {
+  padding: 16px 18px 12px;
+  border-radius: 18px;
   color: var(--cream);
-  background: rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  background: linear-gradient(180deg, rgba(243, 233, 210, 0.1), rgba(243, 233, 210, 0.05));
+  box-shadow: inset 0 0 0 1px rgba(243, 233, 210, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 16px 40px rgba(8, 22, 100, 0.35);
 }
-.pricing-plan:last-child button:hover { background: rgba(255, 255, 255, 0.2); }
-
-
-.faq { margin: 0 -40px; padding: 56px 40px; display: grid; border-bottom: var(--dash); }
-.faq h2 { font-size: 32px; font-weight: 400; letter-spacing: -0.02em; margin: 0 0 24px; }
+.stat-head { display: flex; justify-content: space-between; font-size: 13px; color: rgba(243, 233, 210, 0.9); }
+.stat-head > span:last-child { color: rgba(243, 233, 210, 0.6); }
+.stat-icon { width: 13px; height: 13px; margin-right: 7px; vertical-align: -1px; fill: var(--cream); }
+.stat-body { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px; }
+.stat-value { font-size: 34px; letter-spacing: -0.02em; line-height: 1; }
+.stat-value small { margin-left: 4px; font-size: 13px; letter-spacing: 0; color: rgba(243, 233, 210, 0.7); }
+.stat-delta {
+  display: inline-block;
+  margin-left: 10px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  font-size: 12px;
+  letter-spacing: 0;
+  vertical-align: 6px;
+  color: var(--cobalt-deep);
+  background: var(--sky);
+}
+.stat-note { margin-top: 8px; font-size: 12px; color: rgba(243, 233, 210, 0.72); }
+.stat-chart { flex: 1 1 170px; max-width: 230px; height: 64px; overflow: visible; }
+.stat-guide { stroke: rgba(243, 233, 210, 0.28); stroke-width: 1; stroke-dasharray: 2 3; }
+.stat-line { fill: none; stroke: var(--cream); stroke-width: 2; stroke-linecap: round; }
+.stat-forecast { stroke-dasharray: 1 4; opacity: 0.8; }
+.stat-peak { fill: var(--cobalt); stroke: var(--cream); stroke-width: 1.5; }
+.stat-now { fill: var(--cream); stroke: var(--cobalt); stroke-width: 1.5; }
+.stat-halo { fill: none; stroke: rgba(243, 233, 210, 0.45); stroke-width: 1; }
+.stat-label { font-size: 8px; fill: var(--cream); text-anchor: middle; }
+.stat-axis { font-size: 7.5px; fill: rgba(243, 233, 210, 0.55); text-anchor: middle; }
 .faq details { border-top: var(--dash); }
 .faq details:last-of-type { border-bottom: var(--dash); }
 .faq summary {
@@ -303,9 +269,7 @@ h1 {
 @media (max-width: 640px) {
   main { padding: 24px 20px 0; }
   .hero-swirl { width: calc(100% + 40px); margin: 32px -20px -56px; }
-  .topbar, .hero, .pricing, .faq, .site-footer { margin-left: -20px; margin-right: -20px; padding-left: 20px; padding-right: 20px; }
-  .pricing-plan { padding: 32px 0; border-right: 0; border-bottom: var(--dash); }
-  .pricing-plan:last-child { border-bottom: 0; }
+  .topbar, .hero, .faq, .site-footer { margin-left: -20px; margin-right: -20px; padding-left: 20px; padding-right: 20px; }
   .site-footer { grid-template-columns: 1fr 1fr; }
   .footer-brand { grid-column: 1 / -1; }
   .footer-legal { margin-left: -20px; margin-right: -20px; padding-left: 20px; padding-right: 20px; }

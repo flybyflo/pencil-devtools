@@ -1,59 +1,3 @@
-const euros = (amount: number) => `${amount} €`;
-
-type Metric = {
-  label: string;
-  meta: string;
-  value: string;
-  unit: string;
-  delta: string;
-  note: string;
-  chart: "area" | "bars";
-  color: string;
-  series: number[];
-  ticks: string[];
-};
-
-type Plan = { name: string; monthly: number; blurb: string; features: string[]; metric: Metric };
-
-const PLANS: Plan[] = [
-  {
-    name: "Starter",
-    monthly: 30,
-    blurb: "For solo builders",
-    features: ["1 project", "Community support", "Basic analytics"],
-    metric: {
-      label: "Deploys",
-      meta: "Today",
-      value: "12",
-      unit: "/day",
-      delta: "↑ 3",
-      note: "Peak 4 at 13:05",
-      chart: "area",
-      color: "#f5a524",
-      series: [0, 0, 1, 1, 3, 5, 7, 9, 10, 11, 12, 12],
-      ticks: ["06", "12", "18", "24"],
-    },
-  },
-  {
-    name: "Business",
-    monthly: 50,
-    blurb: "For teams that ship daily",
-    features: ["Unlimited projects", "SSO", "Audit log"],
-    metric: {
-      label: "Ship rate",
-      meta: "7 days · %",
-      value: "94",
-      unit: "%",
-      delta: "↑ 6 pts",
-      note: "6 of 7 days on target",
-      chart: "bars",
-      color: "#a78bfa",
-      series: [62, 71, 58, 88, 91, 84, 94],
-      ticks: ["M", "T", "W", "T", "F", "S", "S"],
-    },
-  },
-];
-
 const FAQS = [
   ["Is there a free plan?", "No. Starter is 30 €/month and includes 1 project."],
   ["What does Business add?", "Unlimited projects, SSO and an audit log for 50 €/month."],
@@ -62,7 +6,7 @@ const FAQS = [
 ] as const;
 
 const FOOTER_LINKS = [
-  ["Product", [["Pricing", "#pricing"], ["FAQ", "#faq"], ["Changelog", "#"], ["Integrations", "#"]]],
+  ["Product", [["FAQ", "#faq"], ["Changelog", "#"], ["Integrations", "#"]]],
   ["Legal", [["Privacy", "#"], ["Terms", "#"], ["Imprint", "#"], ["Status", "#"]]],
 ] as const;
 
@@ -153,81 +97,6 @@ function HeroSky() {
   );
 }
 
-const CHART_W = 160;
-const CHART_H = 58;
-const PLOT_H = 44;
-
-function MetricChart({ id, metric }: { id: string; metric: Metric }) {
-  const { series, color, chart, ticks } = metric;
-  const max = Math.max(...series);
-  const y = (v: number) => PLOT_H - (v / max) * (PLOT_H - 6);
-  if (chart === "bars") {
-    const step = CHART_W / series.length;
-    const target = y(max * 0.85);
-    return (
-      <svg className="metric-chart" viewBox={`0 0 ${CHART_W} ${CHART_H}`} aria-hidden="true">
-        <line x1="0" x2={CHART_W} y1={target} y2={target} className="metric-guide" />
-        {series.map((v, i) => (
-          <rect
-            key={`${i}-${v}`}
-            x={i * step + step * 0.25}
-            y={y(v)}
-            width={step * 0.5}
-            height={PLOT_H - y(v)}
-            rx="1.5"
-            fill={color}
-            opacity={i === series.length - 1 ? 1 : 0.55}
-          />
-        ))}
-        {ticks.map((t, i) => (
-          <text key={`${i}-${t}`} x={i * step + step / 2} y={CHART_H - 2} className="metric-tick">{t}</text>
-        ))}
-      </svg>
-    );
-  }
-  const step = CHART_W / (series.length - 1);
-  const points = series.map((v, i) => `${(i * step).toFixed(1)},${y(v).toFixed(1)}`);
-  const last = points[points.length - 1].split(",");
-  return (
-    <svg className="metric-chart" viewBox={`0 0 ${CHART_W} ${CHART_H}`} aria-hidden="true">
-      <defs>
-        <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0" stopColor={color} stopOpacity="0.55" />
-          <stop offset="1" stopColor={color} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <line x1="0" x2={CHART_W} y1={PLOT_H} y2={PLOT_H} className="metric-guide" />
-      <path d={`M0,${PLOT_H} L${points.join(" L")} L${CHART_W},${PLOT_H} Z`} fill={`url(#${id})`} />
-      <path d={`M${points.join(" L")}`} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" />
-      <circle cx={last[0]} cy={last[1]} r="3" fill="#fff" stroke={color} strokeWidth="1.5" />
-      {ticks.map((t, i) => (
-        <text key={t} x={((i + 1) / ticks.length) * CHART_W - 6} y={CHART_H - 2} className="metric-tick">{t}</text>
-      ))}
-    </svg>
-  );
-}
-
-function MetricCard({ id, metric }: { id: string; metric: Metric }) {
-  return (
-    <div className="metric">
-      <div className="metric-head">
-        <span><span className="metric-dot" style={{ background: metric.color }} />{metric.label}</span>
-        <span>{metric.meta}</span>
-      </div>
-      <div className="metric-body">
-        <div>
-          <div className="metric-value">
-            {metric.value}<small>{metric.unit}</small>
-            <span className="metric-delta">{metric.delta}</span>
-          </div>
-          <div className="metric-note">{metric.note}</div>
-        </div>
-        <MetricChart id={id} metric={metric} />
-      </div>
-    </div>
-  );
-}
-
 const RINGS = Array.from({ length: 15 }, (_, i) => ({
   rx: 34 + i * 64,
   width: 5 + (i % 3) * 3.5,
@@ -272,22 +141,52 @@ function HeroSwirl() {
   );
 }
 
-function PricingPlan({ name, monthly, blurb, features, metric }: Plan) {
+function BuildStat() {
+  const curve = "M8 46C40 44 50 10 80 10C108 10 120 28 136 33";
   return (
-    <section className="pricing-plan">
-      <div>
-        <h2>{name}</h2>
-        <div className="price">{euros(monthly)}<small>/mo</small></div>
-        <p className="plan-blurb">{blurb}</p>
+    <div className="stat">
+      <div className="stat-head">
+        <span>
+          <svg className="stat-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M9 1L3 9h4l-1 6 6-8H8z" />
+          </svg>
+          Build time
+        </span>
+        <span>Today · min</span>
       </div>
-      <MetricCard id={`metric-${name}`} metric={metric} />
-      <ul>
-        {features.map((f) => (
-          <li key={f}>{f}</li>
-        ))}
-      </ul>
-      <button>Choose {name}</button>
-    </section>
+      <div className="stat-body">
+        <div>
+          <div className="stat-value">
+            1.9<small>min</small>
+            <span className="stat-delta">↓ 0.5 min</span>
+          </div>
+          <div className="stat-note">Slowest 3.1 min at 13:05</div>
+        </div>
+        <svg className="stat-chart" viewBox="0 0 184 60" aria-hidden="true">
+          <defs>
+            <linearGradient id="stat-fill" x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0" stopColor="#f3e9d2" stopOpacity="0.4" />
+              <stop offset="1" stopColor="#f3e9d2" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <line x1="8" x2="168" y1="10" y2="10" className="stat-guide" />
+          <line x1="8" x2="168" y1="46" y2="46" className="stat-guide" />
+          <line x1="136" x2="136" y1="6" y2="46" className="stat-guide" />
+          <path d={`${curve}L136 46L8 46Z`} fill="url(#stat-fill)" />
+          <path d={curve} className="stat-line" />
+          <path d="M136 33C146 37 156 44 166 46" className="stat-line stat-forecast" />
+          <circle cx="80" cy="10" r="2.6" className="stat-peak" />
+          <text x="80" y="5" className="stat-label">3.1</text>
+          <circle cx="136" cy="33" r="7" className="stat-halo" />
+          <circle cx="136" cy="33" r="3.4" className="stat-now" />
+          <text x="178" y="12" className="stat-axis">3</text>
+          <text x="178" y="48" className="stat-axis">0</text>
+          {[["06", 8], ["12", 64], ["18", 120], ["21", 164]].map(([t, x]) => (
+            <text key={t} x={x} y="58" className="stat-axis">{t}</text>
+          ))}
+        </svg>
+      </div>
+    </div>
   );
 }
 
@@ -298,11 +197,10 @@ export default function Home() {
       <header className="topbar">
         <a className="wordmark" href="#">fly</a>
         <nav aria-label="Main">
-          <a href="#pricing">Pricing</a>
           <a href="#faq">FAQ</a>
         </nav>
         <div className="topbar-actions">
-          <a className="btn btn-light" href="#pricing">Sign up</a>
+          <a className="btn btn-light" href="#">Sign up</a>
           <a className="btn btn-glass" href="#">
             Book demo <span className="avatar" aria-hidden="true">F</span>
           </a>
@@ -318,13 +216,11 @@ export default function Home() {
         <HeroSwirl />
       </section>
 
-      <div id="pricing" className="pricing">
-        {PLANS.map((plan) => (
-          <PricingPlan key={plan.name} {...plan} />
-        ))}
-      </div>
       <section id="faq" className="faq">
-        <h2>FAQ</h2>
+        <div className="faq-head">
+          <h2>FAQ</h2>
+          <BuildStat />
+        </div>
         {FAQS.map(([question, answer], i) => (
           <details key={question} open={i === 0}>
             <summary>
