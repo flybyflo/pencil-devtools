@@ -19,13 +19,15 @@ const GRASS = Array.from({ length: 36 }, (_, i) => {
   };
 });
 
+const AIRCRAFT = "M14 0C14-1.2 12-2 9-2L3-2-4-13H-7L-3-2-10-1.6-13-6H-15.5L-14-1V1L-15.5 6H-13L-10 1.6-3 2-7 13H-4L3 2H9C12 2 14 1.2 14 0Z";
+
 const ROUTE = "M141 714 C260 660 400 590 500 515 S700 330 800 235 S900 90 940 20 L990 -50";
 
 function PlaneRoute() {
   return (
     <svg className="plane-route" viewBox="0 0 960 760" preserveAspectRatio="none" aria-hidden="true">
       <g>
-        <path className="aircraft" d="M14 0C14-1.2 12-2 9-2L3-2-4-13H-7L-3-2-10-1.6-13-6H-15.5L-14-1V1L-15.5 6H-13L-10 1.6-3 2-7 13H-4L3 2H9C12 2 14 1.2 14 0Z" />
+        <path className="aircraft" d={AIRCRAFT} />
         <ellipse className="cockpit" cx="10" cy="0" rx="2.2" ry="1.1" />
         <animateMotion dur="7s" repeatCount="indefinite" rotate="auto" path={ROUTE} keyPoints="0;1" keyTimes="0;1" calcMode="spline" keySplines="0.45 0 0.35 1" />
         <animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;1;1;0" keyTimes="0;0.08;0.85;1" />
@@ -87,7 +89,7 @@ function HeroSky() {
         </g>
       ))}
       <path className="sky-trail" d="M24 286C110 250 170 270 240 226S380 196 452 132" />
-      <path className="sky-plane" d="M452 132l-26 5l9 6l-2 10l7-7l9 4z" />
+      <path className="sky-plane" d="M452 132l-26 5l9 6l-2 10l7-7l9 4z" transform="translate(452 132) scale(2.1) translate(-452 -132)" />
       <g className="sky-birds">
         <path d="M120 96q6-6 12 0q6-6 12 0" />
         <path d="M150 74q4-4 8 0q4-4 8 0" />
@@ -114,46 +116,57 @@ const SPECKS = Array.from({ length: 90 }, (_, i) => {
 
 function HeroSwirl() {
   return (
-    <svg className="hero-swirl" viewBox="0 0 1000 260" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-      <defs>
-        <clipPath id="swirl-ground">
-          <path d={GROUND} />
-        </clipPath>
-        <filter id="swirl-brush" x="-5%" y="-5%" width="110%" height="110%">
-          <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" seed="3" />
-          <feDisplacementMap in="SourceGraphic" scale="7" />
-        </filter>
-      </defs>
-      <path d={GROUND} fill="#f3e9d2" filter="url(#swirl-brush)" />
-      <g clipPath="url(#swirl-ground)">
-        <g filter="url(#swirl-brush)">
-          {RINGS.map(({ rx, width, dash }, i) => (
-            <ellipse
-              key={rx}
-              className={i % 2 ? "swirl-ring swirl-ring-reverse" : "swirl-ring"}
-              cx="500"
-              cy="188"
-              rx={rx}
-              ry={rx * 0.24}
-              strokeWidth={width}
-              strokeDasharray={dash}
-            />
+    <div className="hero-swirl-wrap">
+      <svg className="hero-swirl" viewBox="0 0 1000 260" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+        <defs>
+          <clipPath id="swirl-ground">
+            <path d={GROUND} />
+          </clipPath>
+          <filter id="swirl-brush" x="-5%" y="-5%" width="110%" height="110%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" seed="3" />
+            <feDisplacementMap in="SourceGraphic" scale="7" />
+          </filter>
+        </defs>
+        <path d={GROUND} fill="#f3e9d2" filter="url(#swirl-brush)" />
+        <g clipPath="url(#swirl-ground)">
+          <g filter="url(#swirl-brush)">
+            {RINGS.map(({ rx, width, dash }, i) => (
+              <ellipse
+                key={rx}
+                className={i % 2 ? "swirl-ring swirl-ring-reverse" : "swirl-ring"}
+                cx="500"
+                cy="188"
+                rx={rx}
+                ry={rx * 0.24}
+                strokeWidth={width}
+                strokeDasharray={dash}
+              />
+            ))}
+          </g>
+        </g>
+        <g className="swirl-specks">
+          {SPECKS.map(({ x, y, size, opacity }) => (
+            <circle key={`${x}-${y}`} cx={x} cy={y} r={size} opacity={opacity} />
           ))}
         </g>
-      </g>
-      <g className="swirl-specks">
-        {SPECKS.map(({ x, y, size, opacity }) => (
-          <circle key={`${x}-${y}`} cx={x} cy={y} r={size} opacity={opacity} />
+      </svg>
+      <svg className="hero-figure" viewBox="0 0 1000 260" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+        {["ripple-1", "ripple-2", "ripple-3"].map((name) => (
+          <ellipse key={name} cx="500" cy="192" rx="28" ry="6.7" className={`ripple ${name}`} />
         ))}
-      </g>
-      <ellipse cx="500" cy="192" rx="26" ry="5" className="swirl-shadow" />
-      <g className="swirl-figure" transform="translate(500 192) scale(2.6) translate(-500 -192)">
-        <rect x="497.5" y="181.5" width="1.9" height="10" rx="0.9" />
-        <rect x="500.6" y="181.5" width="1.9" height="10" rx="0.9" />
-        <path d="M495.4 171Q500 168.6 504.6 171L505.6 184H494.4Z" />
-        <circle cx="500" cy="165.3" r="3.6" />
-      </g>
-    </svg>
+        <ellipse cx="500" cy="192" rx="26" ry="5" className="swirl-shadow" />
+        <g transform="translate(500 192) scale(2.6) translate(-500 -192)">
+          <g className="figure-hop">
+            <g className="swirl-figure figure-sway">
+              <rect x="497.5" y="181.5" width="1.9" height="10" rx="0.9" />
+              <rect x="500.6" y="181.5" width="1.9" height="10" rx="0.9" />
+              <path d="M495.4 171Q500 168.6 504.6 171L505.6 184H494.4Z" />
+              <circle cx="500" cy="165.3" r="3.6" />
+            </g>
+          </g>
+        </g>
+      </svg>
+    </div>
   );
 }
 
@@ -236,6 +249,9 @@ export default function Home() {
 
       <section id="faq" className="faq">
         <div className="faq-head">
+          <svg className="faq-plane" viewBox="-16 -14 32 28" aria-hidden="true">
+            <path className="aircraft" d={AIRCRAFT} />
+          </svg>
           <BuildStat />
           <h2>FAQ</h2>
         </div>
