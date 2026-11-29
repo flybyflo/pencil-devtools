@@ -9,8 +9,6 @@ settings:
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "6.0"
     TARGETED_DEVICE_FAMILY: "2"
-    PENCIL_RELAY: http://127.0.0.1:4848
-    PENCIL_TOKEN: ""
 targets:
   PencilBrowser:
     type: application
@@ -20,8 +18,6 @@ targets:
       path: PencilBrowser/Info.plist
       properties:
         CFBundleDisplayName: Pencil
-        PencilRelay: $(PENCIL_RELAY)
-        PencilToken: $(PENCIL_TOKEN)
         UILaunchScreen: {}
         UIStatusBarHidden: true
         UISupportedInterfaceOrientations~ipad:
@@ -29,6 +25,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSLocalNetworkUsageDescription: Loads your dev server and talks to the pencil relay on your Mac.
+        NSLocalNetworkUsageDescription: Finds the pencil relay on your Macs and loads your dev server.
+        NSBonjourServices:
+          - _pencil-relay._tcp
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

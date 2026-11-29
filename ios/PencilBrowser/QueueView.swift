@@ -6,16 +6,20 @@ final class QueueModel {
     private(set) var items: [QueueItem] = []
     private(set) var problem: String?
     private(set) var screenshots: [String: UIImage] = [:]
-    private let relay: RelayClient
+    private let client: @MainActor () -> RelayClient?
 
-    init(relay: RelayClient) {
-        self.relay = relay
+    init(client: @escaping @MainActor () -> RelayClient?) {
+        self.client = client
     }
 
     var active: [QueueItem] { items.filter { $0.state == .waiting || $0.state == .working } }
     var past: [QueueItem] { items.filter { $0.state == .done || $0.state == .failed } }
 
     func refresh() async {
+        guard let relay = client() else {
+            problem = "Not connected to a Mac."
+            return
+        }
         do {
             items = try await relay.queue()
             problem = nil
@@ -26,12 +30,12 @@ final class QueueModel {
 
     func remove(_ item: QueueItem) async {
         items.removeAll { $0.id == item.id }
-        try? await relay.remove(item.id)
+        try? await client()?.remove(item.id)
         await refresh()
     }
 
     func loadScreenshot(_ id: String) async {
-        guard screenshots[id] == nil, let data = try? await relay.screenshot(of: id), let image = UIImage(data: data) else { return }
+        guard screenshots[id] == nil, let relay = client(), let data = try? await relay.screenshot(of: id), let image = UIImage(data: data) else { return }
         screenshots[id] = image.preparingThumbnail(of: CGSize(width: 900, height: 900 * image.size.height / max(image.size.width, 1))) ?? image
     }
 }

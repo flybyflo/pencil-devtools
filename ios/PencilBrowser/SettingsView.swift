@@ -3,7 +3,9 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var settings: BrowserSettings
     let currentPage: (title: String, url: URL)?
-    let relay: String
+    let directory: RelayDirectory
+    let pair: (DiscoveredRelay) async -> String?
+    let use: (DiscoveredRelay) -> Void
     let open: (URL) -> Void
     let signOutEverywhere: () async -> Void
     let closed: () -> Void
@@ -13,10 +15,13 @@ struct SettingsView: View {
     @State private var newAddress = ""
     @State private var confirmingSignOut = false
     @State private var signedOut = false
+    @State private var pairingId: String?
+    @State private var pairingProblem: String?
 
     var body: some View {
         NavigationStack {
             Form {
+                macsSection
                 librarySection
                 Section {
                     Toggle("Request desktop websites", isOn: $settings.desktopSites)
@@ -26,11 +31,8 @@ struct SettingsView: View {
                     Text("Many UI libraries show more of their components in desktop mode.")
                 }
                 accountsSection
-                Section("Relay") {
-                    LabeledContent("Address", value: relay)
-                }
             }
-            .navigationTitle("Reference Browser")
+            .navigationTitle("Settings")
             .onDisappear(perform: closed)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { EditButton() }
@@ -38,6 +40,51 @@ struct SettingsView: View {
                     Button("Done", systemImage: "checkmark") { dismiss() }
                 }
             }
+        }
+    }
+
+    private var macsSection: some View {
+        Section {
+            if directory.relays.isEmpty {
+                Label("Looking for Macs running the relay…", systemImage: "antenna.radiowaves.left.and.right")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(directory.relays) { relay in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(relay.mac)
+                        Text(relay.project).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if relay.id == directory.connectedId {
+                        Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green).labelStyle(.titleAndIcon)
+                    } else if directory.isPaired(relay) {
+                        Button("Use") {
+                            use(relay)
+                            dismiss()
+                        }
+                    } else if pairingId == relay.id {
+                        Label("Allow it on the Mac…", systemImage: "hourglass").foregroundStyle(.secondary)
+                    } else {
+                        Button("Pair") {
+                            Task {
+                                pairingId = relay.id
+                                pairingProblem = await pair(relay)
+                                pairingId = nil
+                                if pairingProblem == nil { dismiss() }
+                            }
+                        }
+                        .disabled(relay.base == nil || pairingId != nil)
+                    }
+                }
+            }
+            if let pairingProblem {
+                Text(pairingProblem).foregroundStyle(.red)
+            }
+        } header: {
+            Text("Macs")
+        } footer: {
+            Text("Start relay/pencil-relay in your project on a Mac on the same Wi-Fi. Pairing asks you to allow this iPad on the Mac, once per Mac.")
         }
     }
 

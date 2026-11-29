@@ -1,9 +1,11 @@
-import { randomBytes } from "node:crypto";
+import { execFile, spawn } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { homedir, networkInterfaces } from "node:os";
+import { homedir, hostname, networkInterfaces } from "node:os";
 import path from "node:path";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
+import { z } from "zod";
 import { describeAnnotation } from "./prompt.ts";
 import { AnnotationInput, type JobView } from "./schema.ts";
 import { annotationStore, type Meta } from "./store.ts";
@@ -29,6 +31,13 @@ const store = annotationStore(root);
 const threadId = args.thread ?? process.env.PENCIL_T3_THREAD;
 const t3 = threadId ? t3Thread(process.env.PENCIL_T3_BIN ?? path.join(homedir(), ".t3/bin/t3"), threadId) : null;
 const token = await relayToken();
+const relayId = await persistent("id", () => randomUUID());
+const macName = await promisify(execFile)("scutil", ["--get", "ComputerName"]).then(
+  ({ stdout }) => stdout.trim(),
+  () => hostname().replace(".local", ""),
+);
+const PairRequest = z.object({ device: z.string().min(1).max(80) });
+let pairing = false;
 
 const server = createServer((req, res) => {
   handle(req, res).catch((err: unknown) => {
@@ -42,14 +51,33 @@ server.listen(Number(args.port), "0.0.0.0", () => {
   console.log(`  iPad app opens ${appUrl}`);
   console.log(`  annotations go to ${t3 ? `T3 thread ${threadId}` : "the MCP queue (no --thread given)"}`);
   console.log(`  listening on http://${lanIp}:${args.port}`);
+  advertise();
 });
 
+function advertise() {
+  const project = path.basename(root);
+  const bonjour = spawn(
+    "dns-sd",
+    ["-R", `${macName} · ${project}`, "_pencil-relay._tcp", "local", String(args.port), `id=${relayId}`, `project=${project}`, `mac=${macName}`],
+    { stdio: "ignore" },
+  );
+  bonjour.on("error", () => console.log("  (Bonjour unavailable; pair the iPad by address)"));
+  const stop = () => {
+    bonjour.kill();
+    process.exit(0);
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  process.on("exit", () => bonjour.kill());
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse) {
+  if (req.method === "POST" && req.url === "/pair") return pair(req, res);
   if (req.headers.authorization !== `Bearer ${token}`) return send(res, 401, { error: "bad token" });
   const url = new URL(req.url ?? "/", "http://relay");
   const [, resource, id, extra] = url.pathname.split("/");
 
-  if (req.method === "GET" && resource === "config") return send(res, 200, { appUrl, project: path.basename(root) });
+  if (req.method === "GET" && resource === "config") return send(res, 200, { appUrl, project: path.basename(root), id: relayId, mac: macName });
 
   if (req.method === "POST" && resource === "annotations" && !id) {
     const raw = await body(req);
@@ -189,14 +217,38 @@ function reachable(raw: string) {
   return url.toString();
 }
 
-async function relayToken() {
-  const file = path.join(homedir(), ".config/pencil-relay/token");
+function relayToken() {
+  return persistent("token", () => randomBytes(24).toString("hex"));
+}
+
+async function persistent(name: string, create: () => string) {
+  const file = path.join(homedir(), ".config/pencil-relay", name);
   const existing = await readFile(file, "utf8").catch(() => "");
   if (existing.trim()) return existing.trim();
-  const fresh = randomBytes(24).toString("hex");
+  const fresh = create();
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, fresh, { mode: 0o600 });
   return fresh;
+}
+
+async function pair(req: IncomingMessage, res: ServerResponse) {
+  const raw = await body(req);
+  const parsed = PairRequest.safeParse(parseJson(raw ?? ""));
+  if (!parsed.success) return send(res, 400, { error: "expected { device }" });
+  if (pairing) return send(res, 409, { error: "another pairing request is waiting on the Mac" });
+  pairing = true;
+  try {
+    const device = parsed.data.device.replaceAll('"', "").replaceAll("\\", "");
+    const question = `Allow \u201c${device}\u201d to send Pencil notes for ${path.basename(root)} to this Mac?`;
+    const script = `display dialog "${question}" buttons {"Deny", "Allow"} default button "Allow" with title "Pencil" giving up after 60`;
+    console.log(`pairing request from ${device}; answer the dialog on this Mac`);
+    const answer = await promisify(execFile)("osascript", ["-e", script]).then(({ stdout }) => stdout, () => "");
+    const allowed = answer.includes("button returned:Allow") && !answer.includes("gave up:true");
+    console.log(allowed ? `paired ${device}` : `refused ${device}`);
+    return allowed ? send(res, 200, { id: relayId, token }) : send(res, 403, { error: "not allowed on the Mac" });
+  } finally {
+    pairing = false;
+  }
 }
 
 async function body(req: IncomingMessage): Promise<string | null> {
