@@ -39,8 +39,6 @@ declare global {
 const SVG_NS = "http://www.w3.org/2000/svg";
 const JOBS_KEY = "pencil-overlay:jobs";
 const POLL_MS = 2000;
-const DONE_LINGER_MS = 6000;
-const FAILED_LINGER_MS = 12000;
 
 const STYLE = `
 :host { all: initial; }
@@ -48,18 +46,57 @@ const STYLE = `
 svg { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 2147483646; overflow: visible; }
 .stroke { fill: none; stroke: #ff3b30; stroke-linecap: round; stroke-linejoin: round; }
 .ghost .stroke { opacity: .35; }
-.region { fill: none; stroke-width: 2.5; transition: fill .3s, stroke .3s; }
-.region.waiting { stroke: #8e8e93; stroke-dasharray: 6 6; }
-.region.working { stroke: #0a84ff; animation: pulse 1.4s ease-in-out infinite; }
-.region.done { stroke: #30d158; fill: rgba(48, 209, 88, .12); }
-.region.failed { stroke: #ff453a; fill: rgba(255, 69, 58, .08); }
 @keyframes pulse { 50% { stroke-opacity: .35; } }
 .pins { position: fixed; inset: 0; pointer-events: none; z-index: 2147483646; }
 .capturing .jobs, .capturing .pins { visibility: hidden; }
-.pill { position: fixed; max-width: min(340px, calc(100vw - 16px)); font-size: 13px; line-height: 1.35; padding: 7px 11px; border-radius: 10px; background: #1c1c1e; color: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.3); }
-.pill.working { background: #0a84ff; }
-.pill.done { background: #30d158; color: #000; }
-.pill.failed { background: #ff453a; }
+.waiting { --tint: 99, 99, 112; }
+.working { --tint: 10, 132, 255; }
+.done { --tint: 48, 209, 88; }
+.failed { --tint: 255, 69, 58; }
+.box {
+  position: fixed; border-radius: 20px; pointer-events: none;
+  background: rgba(var(--tint), .06);
+  box-shadow: 0 0 0 1.5px rgba(var(--tint), .8), 0 14px 44px rgba(var(--tint), .3), inset 0 0 28px rgba(var(--tint), .12);
+  transition: background .4s, box-shadow .4s, opacity .35s, transform .35s;
+}
+.box::before, .box::after {
+  content: ""; position: absolute; inset: -7px; border-radius: 27px; padding: 7px; pointer-events: none;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.box::before {
+  background: linear-gradient(135deg, rgba(255,255,255,.55), rgba(var(--tint), .18) 45%, rgba(255,255,255,.3));
+  -webkit-backdrop-filter: blur(10px) saturate(190%); backdrop-filter: blur(10px) saturate(190%);
+}
+.box.working::after {
+  background: linear-gradient(110deg, transparent 42%, rgba(255,255,255,.95) 50%, transparent 58%) 0 0 / 300% 100% no-repeat;
+  animation: sweep 1.8s linear infinite;
+}
+.box.waiting::before { opacity: .55; }
+.box.done, .box.failed { pointer-events: auto; cursor: pointer; animation: settle .55s cubic-bezier(.34, 1.56, .64, 1); }
+.box.done { background: rgba(var(--tint), .1); }
+@keyframes sweep { from { background-position: 150% 0; } to { background-position: -150% 0; } }
+@keyframes settle { from { transform: scale(1.025); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+.pill {
+  position: fixed; display: flex; align-items: center; gap: 9px;
+  max-width: min(360px, calc(100vw - 16px)); padding: 9px 14px 9px 11px; border-radius: 18px;
+  font-size: 13px; line-height: 1.35; color: #fff; text-shadow: 0 1px 1px rgba(0,0,0,.18);
+  background: linear-gradient(180deg, rgba(var(--tint), .62), rgba(var(--tint), .42));
+  -webkit-backdrop-filter: blur(22px) saturate(190%); backdrop-filter: blur(22px) saturate(190%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.55), inset 0 0 0 .5px rgba(255,255,255,.35), 0 10px 30px rgba(0,0,0,.22), 0 2px 6px rgba(0,0,0,.12);
+  pointer-events: none; transition: opacity .35s, transform .35s;
+}
+.pill .icon { flex: none; display: grid; place-items: center; width: 16px; height: 16px; font-size: 12px; font-weight: 800; }
+.pill.waiting .icon::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #fff; opacity: .8; }
+.pill.working .icon { width: 13px; height: 13px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; animation: spin .8s linear infinite; }
+.pill.done .icon::before { content: "✓"; }
+.pill.failed .icon::before { content: "!"; }
+.pill .text { flex: 1; }
+.pill .hint { display: none; flex: none; font-size: 11px; opacity: .78; }
+.pill.done, .pill.failed { pointer-events: auto; cursor: pointer; }
+.pill.done .hint, .pill.failed .hint { display: inline; }
+.box.leaving, .pill.leaving { opacity: 0; transform: scale(.96); }
 .stickers { position: fixed; left: 0; top: 0; width: 0; height: 0; z-index: 2147483645; }
 .sticker { position: absolute; border-radius: 16px; border: 3px solid #bf5af2; background: #1c1c1e; box-shadow: 0 12px 32px rgba(0,0,0,.35); touch-action: none; pointer-events: auto; transition: box-shadow .15s, transform .15s, opacity .2s; }
 .sticker img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 13px; pointer-events: none; -webkit-user-drag: none; }
@@ -136,6 +173,13 @@ function mount() {
   }
 
   function onPointerDown(e: PointerEvent) {
+    const tapped = dismissTarget(e);
+    if (tapped && e.pointerType === "pen") {
+      e.preventDefault();
+      e.stopPropagation();
+      dismissJob(tapped);
+      return;
+    }
     if (!e.isTrusted || drawing || sending || e.pointerType !== "pen") return;
     e.preventDefault();
     e.stopPropagation();
@@ -363,18 +407,38 @@ function mount() {
     views?.forEach((view, i) => {
       const job = open[i];
       if (job.finishedAt !== null) return;
-      if (!view) job.finishedAt = 0;
+      if (!view) jobs = jobs.filter((j) => j !== job);
       else {
         job.view = view;
         if (view.state === "done" || view.state === "failed") job.finishedAt = Date.now();
       }
     });
-    saveJobs(jobs.filter((job) => job.finishedAt === null));
+    saveJobs(jobs);
     wake();
     schedulePoll();
   }
 
-  const jobNodes = new Map<string, { group: SVGGElement; ghost: SVGGElement; pill: HTMLDivElement }>();
+  const jobNodes = new Map<string, { group: SVGGElement; ghost: SVGGElement; boxes: HTMLDivElement[]; pill: HTMLDivElement }>();
+
+  function dismissTarget(e: Event) {
+    const hit = e.composedPath().find((node) => node instanceof HTMLElement && node.dataset.dismiss);
+    return hit instanceof HTMLElement ? hit.dataset.dismiss : undefined;
+  }
+
+  function dismissJob(id: string) {
+    const job = jobs.find((j) => j.id === id);
+    if (!job || job.finishedAt === null) return;
+    jobs = jobs.filter((j) => j !== job);
+    saveJobs(jobs);
+    const nodes = jobNodes.get(id);
+    if (!nodes) return;
+    jobNodes.delete(id);
+    for (const el of [...nodes.boxes, nodes.pill]) el.classList.add("leaving");
+    nodes.group.remove();
+    window.setTimeout(() => {
+      for (const el of [...nodes.boxes, nodes.pill]) el.remove();
+    }, 350);
+  }
   let frame = 0;
 
   function wake() {
@@ -383,18 +447,12 @@ function mount() {
 
   function paint() {
     frame = 0;
-    const now = Date.now();
-    jobs = jobs.filter((job) => {
-      if (job.finishedAt === null) return true;
-      const linger = job.view.state === "failed" ? FAILED_LINGER_MS : DONE_LINGER_MS;
-      return now - job.finishedAt < linger;
-    });
 
     const here = jobs.filter((job) => job.path === location.pathname);
     for (const [id, nodes] of jobNodes) {
       if (here.some((job) => job.id === id)) continue;
       nodes.group.remove();
-      nodes.pill.remove();
+      for (const el of [...nodes.boxes, nodes.pill]) el.remove();
       jobNodes.delete(id);
     }
     for (const job of here) paintJob(job);
@@ -414,20 +472,26 @@ function mount() {
         ghost.append(path);
       }
       group.append(ghost);
-      for (let i = 0; i < job.regions.length; i++) group.append(document.createElementNS(SVG_NS, "rect"));
       jobsSvg.append(group);
+      const boxes = job.regions.map(() => document.createElement("div"));
       const pill = document.createElement("div");
-      pins.append(pill);
-      nodes = { group, ghost, pill };
+      pill.innerHTML = `<span class="icon"></span><span class="text"></span><span class="hint">Tap to dismiss</span>`;
+      for (const el of [...boxes, pill]) {
+        el.dataset.dismiss = job.id;
+        el.addEventListener("click", () => dismissJob(job.id));
+      }
+      pins.append(...boxes, pill);
+      nodes = { group, ghost, boxes, pill };
       jobNodes.set(job.id, nodes);
     }
     const { state, text } = job.view;
     const rects = job.regions.map(locate);
     const shift = job.regions[0] ? anchorShift(job.regions[0]) : { x: 0, y: 0 };
     nodes.ghost.setAttribute("transform", `translate(${shift.x - window.scrollX} ${shift.y - window.scrollY})`);
-    nodes.group.querySelectorAll("rect").forEach((rect, i) => placeRect(rect, rects[i], `region ${state}`));
-    nodes.pill.className = `pill ${state}`;
-    nodes.pill.textContent = state === "done" ? `✓ ${text}` : text;
+    nodes.boxes.forEach((box, i) => placeBox(box, rects[i], state));
+    if (!nodes.pill.classList.contains(state)) nodes.pill.className = `pill ${state}`;
+    const label = nodes.pill.querySelector(".text")!;
+    if (label.textContent !== text) label.textContent = text;
     placeAbove(nodes.pill, rects[0] ?? { x: 16, y: 56, width: 0, height: 0 });
   }
 
@@ -488,15 +552,14 @@ function drawPath(path: SVGPathElement, points: Point[]) {
   path.setAttribute("stroke-width", (1.5 + avg * 4).toFixed(2));
 }
 
-function placeRect(rect: SVGRectElement, box: Rect | undefined, className: string) {
+function placeBox(el: HTMLDivElement, box: Rect | undefined, state: JobView["state"]) {
   if (!box) return;
-  const pad = 6;
-  rect.setAttribute("class", className);
-  rect.setAttribute("x", String(box.x - pad));
-  rect.setAttribute("y", String(box.y - pad));
-  rect.setAttribute("width", String(box.width + pad * 2));
-  rect.setAttribute("height", String(box.height + pad * 2));
-  rect.setAttribute("rx", "12");
+  const pad = 8;
+  if (!el.classList.contains(state)) el.className = `box ${state}`;
+  el.style.left = `${box.x - pad}px`;
+  el.style.top = `${box.y - pad}px`;
+  el.style.width = `${box.width + pad * 2}px`;
+  el.style.height = `${box.height + pad * 2}px`;
 }
 
 function placeAbove(el: HTMLElement, box: Rect) {
