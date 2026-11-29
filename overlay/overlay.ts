@@ -14,7 +14,8 @@ type TrackedJob = SavedJob & { view: JobView; finishedAt: number | null };
 type ReferenceDetail = { refId: string; image: string; x: number; y: number; width: number; height: number };
 
 type BridgeMessage =
-  | { type: "capture"; rect: Rect }
+  | { type: "capture"; mode: "visible" }
+  | { type: "capture"; mode: "areas"; areas: Rect[] }
   | {
       type: "send";
       clientId: string;
@@ -379,20 +380,21 @@ function mount() {
 
       const shots: { captureId: string; scrollY: number; target: Target | null }[] = [];
       const stickerTargets = new Map<Sticker, Target | null>();
+      const visible = visibleArea();
+      const allVisible = items.every((item) => contains(visible, boxOf(item)));
+      const groups = allVisible ? [items] : groupByScreen(items);
+      const areas = allVisible ? [visible] : groups.map((group) => captureArea(boundsOfItems(group)));
       root.classList.add("capturing");
       await nextPaint();
-      try {
-        for (const group of groupByScreen(items)) {
-          const area = captureArea(boundsOfItems(group));
-          const groupStrokes = group.flatMap((item) => (item.kind === "stroke" ? [item.stroke] : []));
-          const notes = groupStrokes.filter((stroke) => !onSticker(stroke[0]));
-          for (const item of group) if (item.kind === "ref") stickerTargets.set(item.sticker, stickerTarget(item.sticker, strokes));
-          const { captureId } = await call<{ captureId: string }>({ type: "capture", rect: area });
-          shots.push({ captureId, scrollY: area.y, target: notes.length > 0 ? inkTarget(host, notes) : null });
-        }
-      } finally {
-        root.classList.remove("capturing");
-      }
+      const { captureIds } = await call<{ captureIds: string[] }>(
+        allVisible ? { type: "capture", mode: "visible" } : { type: "capture", mode: "areas", areas },
+      ).finally(() => root.classList.remove("capturing"));
+      groups.forEach((group, i) => {
+        const groupStrokes = group.flatMap((item) => (item.kind === "stroke" ? [item.stroke] : []));
+        const notes = groupStrokes.filter((stroke) => !onSticker(stroke[0]));
+        for (const item of group) if (item.kind === "ref") stickerTargets.set(item.sticker, stickerTarget(item.sticker, strokes));
+        shots.push({ captureId: captureIds[i], scrollY: areas[i].y, target: notes.length > 0 ? inkTarget(host, notes) : null });
+      });
       const references = stickers.map((sticker) => ({ refId: sticker.refId, target: stickerTargets.get(sticker) ?? null }));
 
       showStatus("Sending…");
@@ -639,6 +641,18 @@ function groupByScreen(items: DraftItem[]): DraftItem[][] {
   }
   return groups.map((group) => group.items);
 }
+
+function visibleArea(): Rect {
+  const vv = window.visualViewport;
+  if (!vv) return { x: window.scrollX, y: window.scrollY, width: window.innerWidth, height: window.innerHeight };
+  return { x: vv.pageLeft, y: vv.pageTop, width: vv.width, height: vv.height };
+}
+
+const contains = (outer: Rect, inner: Rect) =>
+  inner.x >= outer.x &&
+  inner.y >= outer.y &&
+  inner.x + inner.width <= outer.x + outer.width &&
+  inner.y + inner.height <= outer.y + outer.height;
 
 function captureArea(box: Rect): Rect {
   const width = document.documentElement.clientWidth;
