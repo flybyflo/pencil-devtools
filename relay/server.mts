@@ -63,7 +63,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const { clientId, url: pageUrl, viewport, imagePng, target, references } = parsed.data;
     const png = Buffer.from(imagePng.slice("data:image/png;base64,".length), "base64");
     const added = await store.add(clientId, { url: pageUrl, viewport, target, createdAt: new Date().toISOString() }, png, references);
-    if (!added.isNew) return send(res, 200, await view(added.id));
+    if (!added.isNew) return send(res, 200, { id: added.id, state: "waiting", text: "Sent." } satisfies JobView);
     console.log(`annotation ${added.id}${target ? ` on ${target.label}` : ""}, ${references.length} reference(s)`);
     if (t3) await sendToT3(added.id, added.meta);
     return send(res, 200, { id: added.id, state: "waiting", text: "Sent." } satisfies JobView);
@@ -90,6 +90,10 @@ async function view(id: string): Promise<JobView | null> {
     case "claimed": {
       if (!t3) return { id, state: "working", text: "The agent is on it." };
       const progress = await t3.progress(id, await store.run(id)).catch(() => ({ state: "working" as const, text: "The agent is on it." }));
+      if (progress.state === "failed") {
+        const settled = await store.job(id);
+        if (settled?.status === "done") return { id, state: "done", text: settled.summary || "Done." };
+      }
       return { id, ...progress };
     }
   }

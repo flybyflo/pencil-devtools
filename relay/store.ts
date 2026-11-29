@@ -40,11 +40,8 @@ export function annotationStore(root: string) {
       await mkdir(dir, { recursive: true });
       const id = `${meta.createdAt.replaceAll(":", "-").replace(".", "-")}-${randomBytes(2).toString("hex")}`;
       const seen = path.join(dir, `${clientId}.client`);
-      const isNew = await writeFile(seen, id, { flag: "wx" }).then(() => true, () => false);
-      if (!isNew) {
-        const existing = (await readFile(seen, "utf8")).trim();
-        return { id: existing, meta: await this.meta(existing), isNew: false };
-      }
+      const existing = await readFile(seen, "utf8").then((s) => s.trim(), () => null);
+      if (existing && (await this.job(existing))) return { id: existing, meta: await this.meta(existing), isNew: false };
       const refs = await Promise.all(
         references.map(async (ref, i) => {
           const base = path.join(dir, `${id}.ref-${i + 1}`);
@@ -56,6 +53,7 @@ export function annotationStore(root: string) {
       const full: Meta = { ...meta, references: refs };
       await writeFile(file(id, "png"), png);
       await writeFile(file(id, "json"), JSON.stringify(full, null, 2));
+      await writeFile(seen, id);
       return { id, meta: full, isNew: true };
     },
 
