@@ -31,6 +31,8 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
     private let hint = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let marquee = CAShapeLayer()
     private let snip = UIPanGestureRecognizer()
+    private let shield = PencilShield()
+    private var releaseShield: Task<Void, Never>?
     private var snipStart: CGPoint?
     private static let lastURLKey = "referenceURL"
 
@@ -52,16 +54,19 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
         refresh.addAction(UIAction { [weak self] _ in self?.web.reload() }, for: .valueChanged)
         web.scrollView.refreshControl = refresh
         addSubview(web)
+        shield.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(shield)
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovering(_:))))
 
         snip.addTarget(self, action: #selector(snipping(_:)))
         snip.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
-        web.addGestureRecognizer(snip)
+        shield.addGestureRecognizer(snip)
 
         marquee.strokeColor = UIColor.systemPurple.cgColor
         marquee.fillColor = UIColor.systemPurple.withAlphaComponent(0.12).cgColor
         marquee.lineWidth = 2
         marquee.lineDashPattern = [8, 5]
-        web.layer.addSublayer(marquee)
+        shield.layer.addSublayer(marquee)
 
         let bar = makeToolbar()
         addSubview(bar)
@@ -73,6 +78,10 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
             web.leadingAnchor.constraint(equalTo: leadingAnchor),
             web.trailingAnchor.constraint(equalTo: trailingAnchor),
             web.bottomAnchor.constraint(equalTo: bottomAnchor),
+            shield.topAnchor.constraint(equalTo: web.topAnchor),
+            shield.leadingAnchor.constraint(equalTo: web.leadingAnchor),
+            shield.trailingAnchor.constraint(equalTo: web.trailingAnchor),
+            shield.bottomAnchor.constraint(equalTo: web.bottomAnchor),
             bar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
             {
                 let trailing = bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14)
@@ -307,11 +316,36 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
         if let url = webView.url?.absoluteString { UserDefaults.standard.set(url, forKey: Self.lastURLKey) }
     }
 
+    @objc private func hovering(_ gesture: UIHoverGestureRecognizer) {
+        let hovering = gesture.state == .began || gesture.state == .changed
+        if hovering, gesture.zOffset <= 0.5 {
+            releaseShield?.cancel()
+            shield.pencilNearby = true
+        } else if shield.pencilNearby {
+            scheduleShieldRelease()
+        }
+    }
+
+    private func scheduleShieldRelease() {
+        releaseShield?.cancel()
+        releaseShield = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(800))
+            guard let self, !Task.isCancelled else { return }
+            if snipStart != nil {
+                scheduleShieldRelease()
+            } else {
+                shield.pencilNearby = false
+            }
+        }
+    }
+
     @objc private func snipping(_ gesture: UIPanGestureRecognizer) {
         let point = gesture.location(in: web)
         switch gesture.state {
         case .began:
-            snipStart = point
+            releaseShield?.cancel()
+            let moved = gesture.translation(in: web)
+            snipStart = CGPoint(x: point.x - moved.x, y: point.y - moved.y)
         case .changed:
             guard let start = snipStart else { return }
             marquee.path = UIBezierPath(roundedRect: rect(from: start, to: point), cornerRadius: 6).cgPath
@@ -319,12 +353,14 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
             guard let start = snipStart else { return }
             marquee.path = nil
             snipStart = nil
+            scheduleShieldRelease()
             let area = rect(from: start, to: point).intersection(web.bounds)
             guard !area.isNull, area.width >= 24, area.height >= 24 else { return }
             Task { await capture(area) }
         default:
             marquee.path = nil
             snipStart = nil
+            scheduleShieldRelease()
         }
     }
 
@@ -394,4 +430,13 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
       });
     return JSON.stringify(out);
     """
+}
+
+private final class PencilShield: UIView {
+    var pencilNearby = false
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard super.point(inside: point, with: event) else { return false }
+        return pencilNearby || event?.allTouches?.contains { $0.type == .pencil } == true
+    }
 }
