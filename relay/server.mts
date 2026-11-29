@@ -18,6 +18,7 @@ const { values: args } = parseArgs({
 });
 
 const MAX_BODY_BYTES = 40 * 1024 * 1024;
+const NEVER_STARTED_MS = 2 * 60 * 1000;
 
 const lanIp = Object.values(networkInterfaces())
   .flat()
@@ -46,7 +47,7 @@ server.listen(Number(args.port), "0.0.0.0", () => {
 async function handle(req: IncomingMessage, res: ServerResponse) {
   if (req.headers.authorization !== `Bearer ${token}`) return send(res, 401, { error: "bad token" });
   const url = new URL(req.url ?? "/", "http://relay");
-  const [, resource, id] = url.pathname.split("/");
+  const [, resource, id, extra] = url.pathname.split("/");
 
   if (req.method === "GET" && resource === "config") return send(res, 200, { appUrl, project: path.basename(root) });
 
@@ -65,13 +66,30 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const added = await store.add(clientId, { url: pageUrl, viewport, target, createdAt: new Date().toISOString() }, png, references);
     if (!added.isNew) return send(res, 200, { id: added.id, state: "waiting", text: "Sent." } satisfies JobView);
     console.log(`annotation ${added.id}${target ? ` on ${target.label}` : ""}, ${references.length} reference(s)`);
-    if (t3) await sendToT3(added.id, added.meta);
+    void pump();
     return send(res, 200, { id: added.id, state: "waiting", text: "Sent." } satisfies JobView);
+  }
+
+  if (req.method === "GET" && resource === "annotations" && !id) return send(res, 200, await list());
+
+  if (req.method === "GET" && resource === "annotations" && id && extra === "image") {
+    if (!(await store.job(id))) return send(res, 404, { error: "unknown annotation" });
+    res.writeHead(200, { "content-type": "image/png" });
+    return res.end(await readFile(store.imagePath(id)));
   }
 
   if (req.method === "GET" && resource === "annotations" && id) {
     const job = await view(id);
     return job ? send(res, 200, job) : send(res, 404, { error: "unknown annotation" });
+  }
+
+  if (req.method === "DELETE" && resource === "annotations" && id) {
+    const job = await store.job(id);
+    if (!job) return send(res, 404, { error: "unknown annotation" });
+    await store.hide(id);
+    console.log(`annotation ${id} ${job.status === "queued" ? "cancelled" : "removed from history"}`);
+    void pump();
+    return send(res, 200, { cancelled: job.status === "queued" });
   }
 
   send(res, 404, { error: "not found" });
@@ -85,8 +103,11 @@ async function view(id: string): Promise<JobView | null> {
       return { id, state: "done", text: job.summary || "Done." };
     case "failed":
       return { id, state: "failed", text: job.summary };
-    case "queued":
-      return { id, state: "waiting", text: "Waiting for an agent to pick it up." };
+    case "queued": {
+      if (!t3) return { id, state: "waiting", text: "Waiting for an agent to pick it up." };
+      const position = (await queued()).indexOf(id) + 1;
+      return { id, state: "waiting", text: position <= 1 ? "Next up. Goes out when the agent is free." : `#${position} in the queue.` };
+    }
     case "claimed": {
       if (!t3) return { id, state: "working", text: "The agent is on it." };
       const progress = await t3.progress(id, await store.run(id)).catch(() => ({ state: "working" as const, text: "The agent is on it." }));
@@ -94,10 +115,60 @@ async function view(id: string): Promise<JobView | null> {
         const settled = await store.job(id);
         if (settled?.status === "done") return { id, state: "done", text: settled.summary || "Done." };
       }
+      if (progress.state === "waiting" && Date.now() - (await store.claimedAt(id)) > NEVER_STARTED_MS) {
+        return { id, state: "failed", text: "The message never reached the agent. Send it again." };
+      }
       return { id, ...progress };
     }
   }
 }
+
+type ListItem = JobView & { createdAt: string; url: string; label: string; references: number };
+
+async function list(): Promise<ListItem[]> {
+  const ids = (await store.ids()).reverse().slice(0, 60);
+  const items = await Promise.all(
+    ids.map(async (id) => {
+      const job = await view(id);
+      if (!job) return null;
+      const meta = await store.meta(id).catch(() => null);
+      if (!meta) return null;
+      const label = meta.target?.label ?? (meta.references.length > 0 ? "Reference" : "Note");
+      return { ...job, createdAt: meta.createdAt, url: meta.url, label, references: meta.references.length };
+    }),
+  );
+  return items.filter((item) => item !== null);
+}
+
+async function queued() {
+  const jobs = await Promise.all((await store.ids()).map((id) => store.job(id)));
+  return jobs.filter((job) => job?.status === "queued").map((job) => job!.id);
+}
+
+let pumping = false;
+
+async function pump() {
+  if (!t3 || pumping) return;
+  pumping = true;
+  try {
+    const jobs = (await Promise.all((await store.ids()).map((id) => store.job(id)))).filter((job) => job !== null);
+    let busy = false;
+    for (const job of jobs.filter((j) => j.status === "claimed")) {
+      const current = await view(job.id);
+      if (current?.state === "failed") await store.fail(job.id, current.text);
+      else busy = true;
+    }
+    if (busy || !(await t3.idle())) return;
+    const next = jobs.find((job) => job.status === "queued");
+    if (next) await sendToT3(next.id, await store.meta(next.id));
+  } catch (err) {
+    console.error("queue:", err);
+  } finally {
+    pumping = false;
+  }
+}
+
+if (t3) setInterval(() => void pump(), 2000);
 
 async function sendToT3(id: string, meta: Meta) {
   if (!t3 || !(await store.claim(id))) return;

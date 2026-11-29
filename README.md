@@ -35,7 +35,10 @@ The script bakes this Mac's Wi-Fi IP and the relay token (`~/.config/pencil-rela
 - **Double-tap** the Pencil to undo the last stroke or reference.
 - **Swipe in from the right edge** to open the reference browser. Drag a rectangle over any site with the Pencil and the snip pops out; drag it onto your page. It stays there as a floating sticker labelled REF 1 until you send: move it with a finger, pinch to resize, drag it off the screen edge to remove it, and draw arrows and notes over it with the Pencil. An arrow that starts on a sticker tells the agent which part of your page it's for. The agent gets each snip as its own image plus the computed styles of what you cut out.
 - **Library and Settings** sit next to the reference browser's address bar. The Library menu holds your favourite UI sites and adds or removes the current one. Settings edits the Library, switches to desktop websites, and lets you sign in to sites like X once; sign-ins persist.
+- **Swipe in from the left edge** to open Requests: what's queued or in progress, with live status, and past requests with their screenshot and the agent's summary. Swipe a row to cancel a queued request or remove one from the history; tap it for the full screenshot.
 - **Pull down** to reload.
+
+The relay keeps its own queue and sends the next note to the thread only when the agent is free, so a queued note can still be cancelled. A note the agent never starts within two minutes of sending shows as failed.
 
 ## Or hook up an agent over MCP
 

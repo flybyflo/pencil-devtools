@@ -19,6 +19,11 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
     private var dragStartWidth: CGFloat = 0
     private var minimumPaneWidth: CGFloat { min(360, view.bounds.width * 0.7) }
 
+    private let queuePanel = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    private var queueHost: UIHostingController<QueueView>?
+    private lazy var queueModel = QueueModel(relay: relay)
+    private var queueReveal: CGFloat = 0
+
     private var captures: [String: Data] = [:]
     private var snips: [String: Snip] = [:]
     private var feedback: UICanvasFeedbackGenerator?
@@ -32,7 +37,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
 
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
-    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .right }
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { [.left, .right] }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -70,6 +75,14 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         edge.edges = .right
         view.addGestureRecognizer(edge)
 
+        queuePanel.cornerConfiguration = .uniformCorners(radius: 28)
+        queuePanel.clipsToBounds = true
+        queuePanel.isHidden = true
+        view.addSubview(queuePanel)
+        let leftEdge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(queueSwipe(_:)))
+        leftEdge.edges = .left
+        view.addGestureRecognizer(leftEdge)
+
         view.addInteraction(UIPencilInteraction(delegate: self))
 
         Task { await loadApp() }
@@ -89,6 +102,9 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         handle.center = CGPoint(x: gap / 2, y: bounds.midY)
         handle.alpha = open ? 1 : 0
         pane.frame = CGRect(x: bounds.width - paneWidth, y: inset, width: max(paneWidth - inset, 0), height: bounds.height - inset * 2)
+        let queueWidth = min(440, bounds.width * 0.5)
+        queuePanel.frame = CGRect(x: -queueWidth + (queueWidth + 10) * queueReveal, y: 10, width: queueWidth, height: bounds.height - 20)
+        queuePanel.isHidden = queueReveal == 0
     }
 
     // MARK: Loading the dev app
@@ -149,6 +165,52 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
 
     private func callOverlay(_ script: String, arguments: [String: Any] = [:]) {
         web.callAsyncJavaScript(script, arguments: arguments, in: nil, in: Self.world, completionHandler: nil)
+    }
+
+    // MARK: Requests panel
+
+    @objc private func queueSwipe(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        let width = min(440, view.bounds.width * 0.5)
+        let pull = gesture.translation(in: view).x
+        switch gesture.state {
+        case .began:
+            mountQueue()
+        case .changed:
+            queueReveal = min(max(pull / width, 0), 1)
+            view.setNeedsLayout()
+        case .ended, .cancelled:
+            let open = pull > 100 || gesture.velocity(in: view).x > 600
+            setQueue(open: open)
+        default:
+            break
+        }
+    }
+
+    private func mountQueue() {
+        guard queueHost == nil else { return }
+        let host = UIHostingController(rootView: QueueView(model: queueModel, close: { [weak self] in self?.setQueue(open: false) }))
+        host.view.backgroundColor = .clear
+        addChild(host)
+        host.view.frame = queuePanel.contentView.bounds
+        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        queuePanel.contentView.addSubview(host.view)
+        host.didMove(toParent: self)
+        queueHost = host
+    }
+
+    private func setQueue(open: Bool) {
+        if open { mountQueue() }
+        queueReveal = open ? 1 : 0
+        view.setNeedsLayout()
+        UIView.animate(withDuration: 0.4, delay: 0, usingSpringWithDamping: 0.88, initialSpringVelocity: 0, animations: {
+            self.view.layoutIfNeeded()
+        }, completion: { _ in
+            guard !open, self.queueReveal == 0, let host = self.queueHost else { return }
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+            self.queueHost = nil
+        })
     }
 
     // MARK: Reference pane
