@@ -1,0 +1,2 @@
+#!/bin/sh
+exec node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$(dirname "$0")/server.mts" "$@"

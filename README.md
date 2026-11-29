@@ -1,69 +1,55 @@
 # pencil-devtools
 
-A dev-only overlay for marking up a running Next.js app with Apple Pencil on an iPad. A coding agent then reads the result from `.annotations/`.
+Mark up any web app you're developing with Apple Pencil on an iPad, and have a coding agent make the change. Nothing goes into your project: the iPad app brings the overlay, and a small relay on the Mac hands your notes to the agent.
 
-## Try it
+## Pieces
 
-```sh
-pnpm install
-pnpm dev:ipad          # binds to this Mac's Wi-Fi IP, e.g. http://192.168.1.20:3000
-```
+- **iPad app** (`ios/`). A fullscreen browser with no buttons. It injects the overlay into whatever page it shows, takes the screenshot, and has a reference browser built in.
+- **Relay** (`relay/`). A small Node server you start in the project you're working on. It saves annotations to `<project>/.annotations/`, posts them to a T3 Code thread, reports progress back to the iPad, and tells the app which dev URL to open.
+- **This Next app** (`src/`). Only a demo page to scribble on. It has no pencil code.
 
-Open that URL in Safari on the iPad (same Wi-Fi). Tap **✎ Annotate**.
+## Use it with any project
 
-- The Pencil draws. Fingers still scroll and tap the app. On a Mac the mouse draws.
-- Write what you want right on the page: circle things, cross things out, scribble instructions.
-- Tap **Send**. The page is screenshotted with your ink on top and queued in `.annotations/`.
+1. Run your dev server so the iPad can reach it, for example `next dev -H $(ipconfig getifaddr en0)`.
+2. Start the relay in that project's folder:
 
-## Or use the iPad app
+   ```sh
+   ~/Developer/pencil-devtools/relay/pencil-relay --thread <T3 thread id> --app http://localhost:3000
+   ```
 
-`ios/` is a fullscreen browser with no buttons. The Pencil always draws.
+   `--app` defaults to `http://localhost:3000`, rewritten to this Mac's Wi-Fi IP for the iPad. Inside a T3 thread, `echo $T3CODE_THREAD_ID` prints the thread id. Without `--thread`, annotations wait for an MCP client instead (see below).
+3. Open the Pencil app on the iPad. Pull down to reload after switching projects.
 
-- **Squeeze** the Pencil (Pencil Pro) to send.
-- **Double-tap** the Pencil to undo the last stroke.
-- **Pull down** to reload, for example after restarting the dev server.
-
-Install it with the iPad plugged in or paired over Wi-Fi in Xcode:
+Install or update the app with the iPad plugged in or paired in Xcode:
 
 ```sh
 pnpm ios:install       # needs Xcode and xcodegen; picks the first paired iPad, or set PENCIL_DEVICE
 ```
 
-The script bakes this Mac's current Wi-Fi IP into the app, so run it again if the IP changes.
+The script bakes this Mac's Wi-Fi IP and the relay token (`~/.config/pencil-relay/token`) into the app. Run it again if the IP changes.
 
-## Send straight into a T3 Code thread
+## On the iPad
 
-Put the thread id in `.env.local`:
-
-```sh
-PENCIL_T3_THREAD=<thread id>   # inside a T3 thread: echo $T3CODE_THREAD_ID
-```
-
-Each Send then posts a message to that thread through `~/.t3/bin/t3 thread send` (override with `PENCIL_T3_BIN`). The message points the agent at the screenshot and asks it to write a one-line summary to `.annotations/<id>.reply.txt`, which the iPad shows. A busy thread gets it as its next turn.
+- **Draw** with the Pencil. Fingers scroll and tap as usual.
+- **Squeeze** the Pencil to send. The section under your ink gets an outline and your ink stays on it, faded, while the agent works. A label beside it shows the agent's latest message, then its summary in green when it's done. You can keep drawing and sending in the meantime.
+- **Double-tap** the Pencil to undo the last stroke or reference.
+- **Swipe in from the right edge** to open the reference browser. Type a site, then drag a rectangle over it with the Pencil. The snip pops out; drag it onto a section of your page. It's pinned there as REF 1, and the next squeeze sends it along: the agent gets the snip as its own image, plus the computed styles of what you cut out, and restyles that section to match. Drag the divider to resize or close the pane.
+- **Pull down** to reload.
 
 ## Or hook up an agent over MCP
 
-Without `PENCIL_T3_THREAD`, annotations wait in the queue for an MCP client.
-
-The `pencil` MCP server hands annotations to whichever agent is listening.
+Without `--thread`, annotations wait in `.annotations/` for an MCP client. The `pencil` MCP server hands them to whichever agent is listening.
 
 ```sh
 # Claude Code (user scope, works from any folder)
-claude mcp add --scope user pencil -- node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$PWD/mcp/server.mts" "$PWD"
-
-# Codex: ~/.codex/config.toml
-# [mcp_servers.pencil]
-# command = "node"
-# args = ["/abs/path/pencil-devtools/mcp/server.mts", "/abs/path/pencil-devtools"]
-# tool_timeout_sec = 600
+claude mcp add --scope user pencil -- node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$PWD/mcp/server.mts" /abs/path/to/project
 ```
 
-Then tell the agent "listen for pencil annotations". It calls `wait_for_annotation`, gets the screenshot, edits the code, calls `finish_annotation` (the summary shows on the iPad), and waits again.
+Then tell the agent "listen for pencil annotations". It calls `wait_for_annotation`, gets the screenshot and any references, edits the code, calls `finish_annotation` (the summary shows on the iPad), and waits again.
 
 ## Layout
 
-- `src/pencil/core.ts` is the framework-independent overlay: `mountPencil({ endpoint })` returns an unmount function.
-- `src/pencil/store.ts` is the `.annotations/` queue shared by the route and the MCP server. Claiming is atomic, so two agents never take the same annotation.
-- `src/pencil/next-handler.ts` is the dev-only route: POST saves the PNG, GET reports status to the iPad.
+- `overlay/overlay.ts` is the in-page overlay. `ios/install.sh` bundles it into the app with esbuild.
+- `ios/PencilBrowser/` is the app: `BrowserViewController` (page, Pencil gestures, bridge to the overlay), `ReferencePane` (reference browser and snipping), `RelayClient`.
+- `relay/server.mts` is the relay, `relay/store.ts` the `.annotations/` queue it shares with the MCP server, `relay/t3.ts` the T3 thread client, `relay/prompt.ts` the message the agent gets.
 - `mcp/server.mts` is the stdio MCP server.
-- `src/pencil/PencilDevTools.tsx` is the React mount, rendered in `src/app/layout.tsx` only in development.
