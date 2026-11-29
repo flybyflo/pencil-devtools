@@ -45,18 +45,18 @@ const POLL_MS = 2000;
 const STYLE = `
 :host { all: initial; }
 * { box-sizing: border-box; font-family: -apple-system, system-ui, sans-serif; }
-svg { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 2147483646; overflow: visible; will-change: transform; }
+svg { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2147483646; overflow: visible; }
 .stroke { fill: none; stroke: #ff3b30; stroke-linecap: round; stroke-linejoin: round; }
 .ghost .stroke { opacity: .35; }
 @keyframes pulse { 50% { stroke-opacity: .35; } }
-.pins { position: fixed; inset: 0; pointer-events: none; z-index: 2147483646; }
+.pins { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; z-index: 2147483646; }
 .capturing .jobs, .capturing .pins { visibility: hidden; }
 .waiting { --tint: 99, 99, 112; }
 .working { --tint: 10, 132, 255; }
 .done { --tint: 48, 209, 88; }
 .failed { --tint: 255, 69, 58; }
 .box {
-  position: fixed; border-radius: 20px; pointer-events: none;
+  position: absolute; border-radius: 20px; pointer-events: none;
   background: rgba(var(--tint), .06);
   box-shadow: 0 0 0 1.5px rgba(var(--tint), .8), 0 14px 44px rgba(var(--tint), .3), inset 0 0 28px rgba(var(--tint), .12);
   transition: background .4s, box-shadow .4s, opacity .35s, transform .35s;
@@ -102,7 +102,7 @@ svg { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: no
 .pill .hint { flex: none; font-size: 11px; opacity: .78; }
 .pill .hint:empty { display: none; }
 .box.leaving, .pill.leaving { opacity: 0; transform: scale(.96); }
-.stickers { position: fixed; left: 0; top: 0; width: 0; height: 0; z-index: 2147483645; }
+.stickers { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 2147483645; }
 .sticker { position: absolute; border-radius: 16px; border: 3px solid #bf5af2; background: #1c1c1e; box-shadow: 0 12px 32px rgba(0,0,0,.35); touch-action: none; pointer-events: auto; transition: box-shadow .15s, transform .15s, opacity .2s; }
 .sticker img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 13px; pointer-events: none; -webkit-user-drag: none; }
 .sticker span { position: absolute; top: -13px; left: -10px; font-size: 12px; font-weight: 800; color: #fff; background: #bf5af2; border-radius: 8px; padding: 3px 7px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
@@ -161,8 +161,8 @@ function mount() {
 
   const isOurs = (e: Event) => e.composedPath().includes(host);
   const toDoc = (e: PointerEvent): Point => ({
-    x: e.clientX + window.scrollX,
-    y: e.clientY + window.scrollY,
+    x: e.pageX,
+    y: e.pageY,
     pressure: e.pointerType === "pen" ? e.pressure : 0.5,
   });
   const draftStickers = () => draft.flatMap((item) => (item.kind === "ref" ? [item.sticker] : []));
@@ -176,9 +176,14 @@ function mount() {
     if (kind === "info") statusTimer = window.setTimeout(() => (status.hidden = true), 4000);
   }
 
-  function syncScroll() {
-    layer.setAttribute("transform", `translate(${-window.scrollX} ${-window.scrollY})`);
-    stickersLayer.style.transform = `translate(${-window.scrollX}px, ${-window.scrollY}px)`;
+  function fitToDocument() {
+    const body = document.body;
+    const width = String(Math.max(body.scrollWidth + body.offsetLeft, window.innerWidth));
+    const height = String(Math.max(body.scrollHeight + body.offsetTop, window.innerHeight));
+    for (const svg of shadow.querySelectorAll("svg")) {
+      if (svg.getAttribute("width") !== width) svg.setAttribute("width", width);
+      if (svg.getAttribute("height") !== height) svg.setAttribute("height", height);
+    }
   }
 
   function onPointerDown(e: PointerEvent) {
@@ -192,6 +197,7 @@ function mount() {
     if (!e.isTrusted || drawing || sending || e.pointerType !== "pen") return;
     e.preventDefault();
     e.stopPropagation();
+    fitToDocument();
     const path = strokePath();
     layer.append(path);
     const first = toDoc(e);
@@ -303,7 +309,7 @@ function mount() {
       e.preventDefault();
       e.stopPropagation();
       sticker.el.setPointerCapture(e.pointerId);
-      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      touches.set(e.pointerId, { x: e.pageX, y: e.pageY });
       sticker.el.classList.add("lifted");
       snapshot();
     });
@@ -311,16 +317,16 @@ function mount() {
     sticker.el.addEventListener("pointermove", (e) => {
       if (!touches.has(e.pointerId) || !start) return;
       e.preventDefault();
-      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      touches.set(e.pointerId, { x: e.pageX, y: e.pageY });
       const pts = [...touches.values()];
       const center = { x: pts.reduce((a, p) => a + p.x, 0) / pts.length, y: pts.reduce((a, p) => a + p.y, 0) / pts.length };
       const spread = pts.length > 1 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
       const scale = start.spread > 0 && spread > 0 ? clamp(spread / start.spread, 80 / start.box.width, 1200 / start.box.width) : 1;
       const width = start.box.width * scale;
       const height = start.box.height * scale;
-      const anchorX = (start.center.x + window.scrollX - start.box.x) * scale;
-      const anchorY = (start.center.y + window.scrollY - start.box.y) * scale;
-      sticker.box = { x: center.x + window.scrollX - anchorX, y: center.y + window.scrollY - anchorY, width, height };
+      const anchorX = (start.center.x - start.box.x) * scale;
+      const anchorY = (start.center.y - start.box.y) * scale;
+      sticker.box = { x: center.x - anchorX, y: center.y - anchorY, width, height };
       placeSticker(sticker);
     });
 
@@ -388,7 +394,6 @@ function mount() {
       try {
         for (const group of groups) {
           scrollToShow(boundsOfItems(group));
-          syncScroll();
           await nextPaint();
           const groupStrokes = group.flatMap((item) => (item.kind === "stroke" ? [item.stroke] : []));
           const notes = groupStrokes.filter((stroke) => !onSticker(stroke[0]));
@@ -399,7 +404,6 @@ function mount() {
       } finally {
         window.scrollTo({ ...start, behavior: "instant" });
         await call({ type: "restoreZoom" }).catch(() => undefined);
-        syncScroll();
         root.classList.remove("capturing");
       }
       const references = stickers.map((sticker) => ({ refId: sticker.refId, target: stickerTargets.get(sticker) ?? null }));
@@ -508,6 +512,7 @@ function mount() {
 
   function paint() {
     frame = 0;
+    fitToDocument();
 
     const here = jobs.filter((job) => job.path === location.pathname);
     for (const [id, nodes] of jobNodes) {
@@ -568,7 +573,7 @@ function mount() {
     const shift = first ? anchorShift(first) : { x: 0, y: 0 };
     const showGhost = !settled && shift !== null && (!first || !drifted(first));
     nodes.group.style.display = showGhost ? "" : "none";
-    if (shift) nodes.ghost.setAttribute("transform", `translate(${shift.x - window.scrollX} ${shift.y - window.scrollY})`);
+    if (shift) nodes.ghost.setAttribute("transform", `translate(${shift.x} ${shift.y})`);
     nodes.stickers.forEach((el, i) => {
       el.style.display = showGhost ? "" : "none";
       if (!shift) return;
@@ -598,14 +603,12 @@ function mount() {
   window.addEventListener("click", swallowClick, capture);
   window.addEventListener("touchstart", blockStylusScroll, capture);
   window.addEventListener("touchmove", blockStylusScroll, capture);
-  window.addEventListener("scroll", syncScroll, { passive: true });
-  window.addEventListener("scroll", wake, { passive: true });
   window.addEventListener("resize", wake);
   new MutationObserver(wake).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
   new ResizeObserver(wake).observe(document.body);
   window.__pencil = { send: () => void send(), undo, reference };
 
-  syncScroll();
+  fitToDocument();
   wake();
   void poll();
 }
@@ -760,12 +763,9 @@ function drifted(t: Target) {
 function locate(t: Target): Rect | null {
   const el = findAnchor(t);
   if (!el) return null;
-  if (sameRect(t.region, t.anchor)) {
-    const r = el.getBoundingClientRect();
-    return { x: r.left, y: r.top, width: r.width, height: r.height };
-  }
+  if (sameRect(t.region, t.anchor)) return docRect(el);
   const shift = anchorShift(t)!;
-  return { ...t.region, x: t.region.x + shift.x - window.scrollX, y: t.region.y + shift.y - window.scrollY };
+  return { ...t.region, x: t.region.x + shift.x, y: t.region.y + shift.y };
 }
 
 function selectorFor(el: Element): string {
