@@ -168,15 +168,14 @@ function BuildStat() {
           </svg>
           Build time
         </span>
-        <span>Today · min</span>
+        <span>Today · s</span>
       </div>
       <div className="stat-body">
         <div>
           <div className="stat-value">
-            1.9<small>min</small>
-            <span className="stat-delta">↓ 0.5 min</span>
+            1.9<small>s</small>
+            <span className="stat-delta">↓ 0.5 s</span>
           </div>
-          <div className="stat-note">Slowest 3.1 min at 13:05</div>
         </div>
         <svg className="stat-chart" viewBox="0 0 184 60" aria-hidden="true">
           <defs>
@@ -191,6 +190,9 @@ function BuildStat() {
           <path d={`${curve}L136 46L8 46Z`} fill="url(#stat-fill)" />
           <path d={curve} className="stat-line" />
           <path d="M136 33C146 37 156 44 166 46" className="stat-line stat-forecast" />
+          <line x1="106" x2="106" y1="6" y2="46" className="stat-mark-line" />
+          <circle cx="106" cy="16.2" r="2.6" className="stat-mark" />
+          <text x="112" y="14" className="stat-mark-label">2.5</text>
           <circle cx="80" cy="10" r="2.6" className="stat-peak" />
           <text x="80" y="5" className="stat-label">3.1</text>
           <circle cx="136" cy="33" r="7" className="stat-halo" />
