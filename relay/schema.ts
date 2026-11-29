@@ -16,18 +16,24 @@ export const Reference = z.object({
   target: Target.nullable(),
 });
 
+export const Shot = z.object({
+  imagePng: z.string().startsWith("data:image/png;base64,"),
+  scrollY: z.number(),
+  target: Target.nullable(),
+});
+
 export const AnnotationInput = z.object({
   clientId: z.uuid(),
   url: z.string(),
   viewport: z.object({ width: z.number(), height: z.number() }),
-  imagePng: z.string().startsWith("data:image/png;base64,"),
-  target: Target.nullable(),
+  shots: z.array(Shot).min(1).max(6),
   references: z.array(Reference).max(6),
 });
 
 export type Rect = z.infer<typeof Rect>;
 export type Target = z.infer<typeof Target>;
 export type Reference = z.infer<typeof Reference>;
+export type Shot = z.infer<typeof Shot>;
 export type AnnotationInput = z.infer<typeof AnnotationInput>;
 
 export const JobView = z.object({
