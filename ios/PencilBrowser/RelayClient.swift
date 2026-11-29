@@ -5,6 +5,17 @@ struct RelayConfig: Decodable {
     let project: String
 }
 
+struct QueueItem: Decodable, Hashable, Identifiable, Sendable {
+    enum State: String, Decodable, Sendable { case waiting, working, done, failed }
+    let id: String
+    let state: State
+    let text: String
+    let createdAt: Date
+    let url: String
+    let label: String
+    let references: Int
+}
+
 struct RelayError: LocalizedError {
     let errorDescription: String?
 }
@@ -27,6 +38,23 @@ struct RelayClient: Sendable {
 
     func upload(_ annotation: Data) async throws -> Data {
         try await request("annotations", method: "POST", body: annotation)
+    }
+
+    func queue() async throws -> [QueueItem] {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            return (try? Date(raw, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true))) ?? .distantPast
+        }
+        return try decoder.decode([QueueItem].self, from: try await request("annotations"))
+    }
+
+    func screenshot(of id: String) async throws -> Data {
+        try await request("annotations/\(id)/image")
+    }
+
+    func remove(_ id: String) async throws {
+        _ = try await request("annotations/\(id)", method: "DELETE")
     }
 
     func status(of id: String) async throws -> Data? {

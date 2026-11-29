@@ -8,7 +8,7 @@ struct PencilBrowserApp: App {
                 .ignoresSafeArea()
                 .statusBarHidden()
                 .persistentSystemOverlays(.hidden)
-                .defersSystemGestures(on: .trailing)
+                .defersSystemGestures(on: .horizontal)
         }
     }
 }

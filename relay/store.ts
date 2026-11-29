@@ -17,7 +17,7 @@ export type Meta = {
   references: ReferenceFile[];
 };
 
-type Ext = "png" | "json" | "claimed" | "reply.txt" | "error.txt" | "run";
+type Ext = "png" | "json" | "claimed" | "reply.txt" | "error.txt" | "run" | "hidden";
 
 export function annotationStore(root: string) {
   const dir = path.join(root, ".annotations");
@@ -77,8 +77,17 @@ export function annotationStore(root: string) {
       return { target: null, references: [], ...saved } as Meta;
     },
 
+    async ids(): Promise<string[]> {
+      return (await readdir(dir).catch(() => []))
+        .filter((f) => f.endsWith(".json") && !f.includes(".ref-"))
+        .map((f) => f.slice(0, -".json".length))
+        .sort();
+    },
+
+    hide: (id: string) => writeFile(file(id, "hidden"), new Date().toISOString()),
+
     async job(id: string): Promise<Job | null> {
-      if (!(await exists(file(id, "json")))) return null;
+      if (!(await exists(file(id, "json"))) || (await exists(file(id, "hidden")))) return null;
       const reply = await readFile(file(id, "reply.txt"), "utf8").catch(() => null);
       if (reply !== null) return { id, status: "done", summary: reply.trim() };
       const error = await readFile(file(id, "error.txt"), "utf8").catch(() => null);
@@ -87,11 +96,7 @@ export function annotationStore(root: string) {
     },
 
     async claimOldest(): Promise<{ id: string; meta: Meta } | null> {
-      const ids = (await readdir(dir).catch(() => []))
-        .filter((f) => f.endsWith(".json") && !f.includes(".ref-"))
-        .map((f) => f.slice(0, -".json".length))
-        .sort();
-      for (const id of ids) {
+      for (const id of await this.ids()) {
         if ((await this.job(id))?.status !== "queued") continue;
         if (!(await this.claim(id))) continue;
         return { id, meta: await this.meta(id) };
@@ -102,6 +107,7 @@ export function annotationStore(root: string) {
     finish: (id: string, summary: string) => writeFile(file(id, "reply.txt"), summary),
     fail: (id: string, error: string) => writeFile(file(id, "error.txt"), error),
     setRun: (id: string, runId: string) => writeFile(file(id, "run"), runId),
+    claimedAt: (id: string) => readFile(file(id, "claimed"), "utf8").then((s) => Date.parse(s.trim()), () => Number.NaN),
     run: (id: string) => readFile(file(id, "run"), "utf8").then((s) => s.trim(), () => null),
   };
 }

@@ -38,6 +38,10 @@ export function t3Thread(bin: string, threadId: string) {
       return parsed.success ? parsed.data.runId : null;
     },
 
+    async idle(): Promise<boolean> {
+      return (await show()).thread.activeRunId === null;
+    },
+
     async progress(jobId: string, knownRunId: string | null): Promise<Progress> {
       const { thread, messages } = await show();
       const runId =
@@ -45,7 +49,7 @@ export function t3Thread(bin: string, threadId: string) {
         messages.find((m) => m.role === "user" && m.text.startsWith(PROMPT_START) && m.text.includes(jobId))?.runId;
       if (!runId) return { state: "waiting", text: "Queued behind the agent's current task." };
       const inRun = messages.filter((m) => m.runId === runId);
-      if (thread.activeRunId !== runId && inRun.length === 0) return { state: "waiting", text: "Queued behind the agent's current task." };
+      if (thread.activeRunId !== runId && inRun.length === 0) return { state: "waiting", text: "Sent. Waiting for the agent to start." };
       if (thread.activeRunId !== runId) return { state: "failed", text: "The agent finished without writing a summary." };
       const said = inRun.filter((m) => m.role === "assistant").at(-1)?.text;
       return { state: "working", text: said ? firstSentence(said) : "Reading your note…" };
