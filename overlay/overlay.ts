@@ -133,7 +133,7 @@ function mount() {
   }
 
   function onPointerDown(e: PointerEvent) {
-    if (isOurs(e) || drawing || sending || e.pointerType !== "pen") return;
+    if (!e.isTrusted || isOurs(e) || drawing || sending || e.pointerType !== "pen") return;
     e.preventDefault();
     e.stopPropagation();
     const path = strokePath();
@@ -202,7 +202,12 @@ function mount() {
 
   async function send() {
     if (sending) return;
+    if (drawing) {
+      drawing.path.remove();
+      drawing = null;
+    }
     const items = [...draft];
+    const clientId = draftId;
     if (items.length === 0) {
       showStatus("Nothing drawn yet.");
       return;
@@ -223,7 +228,7 @@ function mount() {
       const view = await call<JobView>({
         type: "send",
         captureId,
-        clientId: draftId,
+        clientId,
         url: location.href,
         viewport: { width: window.innerWidth, height: window.innerHeight },
         target,

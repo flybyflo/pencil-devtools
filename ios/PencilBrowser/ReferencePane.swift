@@ -62,7 +62,11 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
             web.trailingAnchor.constraint(equalTo: trailingAnchor),
             web.bottomAnchor.constraint(equalTo: bottomAnchor),
             bar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            {
+                let trailing = bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14)
+                trailing.priority = .defaultHigh
+                return trailing
+            }(),
             bar.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor, constant: -14),
             bar.heightAnchor.constraint(equalToConstant: 52),
             hint.topAnchor.constraint(equalTo: topAnchor, constant: 16),
@@ -167,6 +171,13 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
     private func updateNavigation() {
         back.isEnabled = web.canGoBack
         forward.isEnabled = web.canGoForward
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let compact = bounds.width < 420
+        back.isHidden = compact
+        forward.isHidden = compact
     }
 
     private func open(_ input: String) {

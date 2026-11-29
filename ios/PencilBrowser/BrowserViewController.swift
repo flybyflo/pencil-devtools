@@ -16,6 +16,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
     }())
     private var paneWidth: CGFloat = 0
     private var dragStartWidth: CGFloat = 0
+    private var minimumPaneWidth: CGFloat { min(360, view.bounds.width * 0.7) }
 
     private var captures: [String: Data] = [:]
     private var snips: [String: Snip] = [:]
@@ -77,6 +78,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         let bounds = view.bounds
         paneWidth = min(paneWidth, bounds.width * 0.7)
         let open = paneWidth > 0
+        pane.isHidden = !open
         let gap: CGFloat = open ? 24 : 0
         let inset: CGFloat = open ? 10 : 0
         web.frame = CGRect(x: 0, y: 0, width: bounds.width - paneWidth - gap, height: bounds.height)
@@ -170,7 +172,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
             setPane(width: min(max(pull, 0), view.bounds.width * 0.7), animated: false)
         case .ended, .cancelled:
             let open = pull > 120 || gesture.velocity(in: view).x < -600
-            setPane(width: open ? view.bounds.width * 0.45 : 0, animated: true)
+            setPane(width: open ? max(view.bounds.width * 0.45, minimumPaneWidth) : 0, animated: true)
             if open { pane.activate() }
         default:
             break
@@ -187,7 +189,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         case .ended, .cancelled:
             let width = paneWidth
             let closing = width < view.bounds.width * 0.18 || gesture.velocity(in: view).x > 900
-            setPane(width: closing ? 0 : max(width, view.bounds.width * 0.25), animated: true)
+            setPane(width: closing ? 0 : max(width, minimumPaneWidth), animated: true)
         default:
             break
         }
