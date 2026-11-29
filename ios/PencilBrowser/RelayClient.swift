@@ -1,13 +1,12 @@
 import Foundation
 
-struct RelayConfig: Decodable {
+struct RelayConfig: Decodable, Sendable {
     let appUrl: URL
     let project: String
-}
-
-private struct PairReply: Decodable {
+    let projectKey: String
     let id: String
-    let token: String
+    let mac: String
+    let macs: [URL]
 }
 
 struct QueueItem: Decodable, Hashable, Identifiable, Sendable {
@@ -27,31 +26,17 @@ struct RelayError: LocalizedError {
 
 struct RelayClient: Sendable {
     let base: URL
-    let token: String
-
-    static func pair(base: URL, device: String) async throws -> (id: String, token: String) {
-        var request = URLRequest(url: base.appending(path: "pair"))
-        request.httpMethod = "POST"
-        request.timeoutInterval = 75
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["device": device])
-        let (data, response) = try await URLSession.shared.data(for: request)
-        switch (response as? HTTPURLResponse)?.statusCode {
-        case 200:
-            let reply = try JSONDecoder().decode(PairReply.self, from: data)
-            return (reply.id, reply.token)
-        case 403: throw RelayError(errorDescription: "The Mac didn't allow it.")
-        case 409: throw RelayError(errorDescription: "The Mac is already showing a pairing request.")
-        default: throw RelayError(errorDescription: "Pairing failed: \(String(decoding: data, as: UTF8.self))")
-        }
-    }
 
     func config() async throws -> RelayConfig {
-        try JSONDecoder().decode(RelayConfig.self, from: try await request("config"))
+        try JSONDecoder().decode(RelayConfig.self, from: try await request("config", timeout: 4))
     }
 
     func upload(_ annotation: Data) async throws -> Data {
-        try await request("annotations", method: "POST", body: annotation)
+        do {
+            return try await request("annotations", method: "POST", body: annotation)
+        } catch let error as HTTPStatusError where error.status == 409 {
+            throw RelayError(errorDescription: "The Mac switched projects. Wait for the new page, or pull down to reload, then draw the note again.")
+        }
     }
 
     func queue() async throws -> [QueueItem] {
@@ -85,12 +70,12 @@ struct RelayClient: Sendable {
         var errorDescription: String? { "Relay answered \(status): \(body)" }
     }
 
-    private func request(_ path: String, method: String = "GET", body: Data? = nil) async throws -> Data {
+    private func request(_ path: String, method: String = "GET", body: Data? = nil, timeout: TimeInterval = 15) async throws -> Data {
         var request = URLRequest(url: base.appending(path: path))
         request.httpMethod = method
         request.httpBody = body
-        request.timeoutInterval = 15
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = timeout
+        request.setValue("1", forHTTPHeaderField: "X-Pencil")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0

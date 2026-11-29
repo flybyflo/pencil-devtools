@@ -4,10 +4,18 @@ import WebKit
 
 @MainActor
 final class BrowserViewController: UIViewController, UIPencilInteractionDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
-    private var relay: RelayClient?
     private let directory = RelayDirectory()
-    private var offeredPairing = false
+    private var relay: RelayClient? { directory.connected.map { RelayClient(base: $0.base) } }
     private var appURL: URL?
+    private var page = Page.offline
+    private var loadGeneration = 0
+
+    private enum Page {
+        case offline
+        case fetchingConfig(generation: Int)
+        case navigating(WKNavigation?, key: String)
+        case shown(key: String, origin: String?)
+    }
 
     private var web: WKWebView!
     private let pane = ReferencePane()
@@ -26,7 +34,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
     private lazy var queueModel = QueueModel { [weak self] in self?.relay }
     private var queueReveal: CGFloat = 0
 
-    private var captures: [String: Data] = [:]
+    private var captures: [String: (png: Data, projectKey: String)] = [:]
     private var snips: [String: Snip] = [:]
     private var feedback: UICanvasFeedbackGenerator?
 
@@ -94,7 +102,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         showOffline("Looking for your Mac…", detail: "")
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
-            self?.offerPairingIfNeeded(timedOut: true)
+            if let self, directory.connected == nil { showNoMac() }
         }
     }
 
@@ -117,82 +125,62 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         queuePanel.isHidden = queueReveal == 0
     }
 
-    // MARK: Finding and pairing a Mac
-
     private func relaysChanged() {
-        if let current = directory.connectedId,
-           let found = directory.relays.first(where: { $0.id == current }),
-           let base = found.base, base != relay?.base,
-           let token = PairingStore.token(for: current) {
-            connect(found, base: base, token: token)
+        if let connected = directory.connected {
+            if let fresh = directory.relays.first(where: { $0.id == connected.id }), fresh != connected || isOffline { connect(fresh) }
             return
         }
-        guard relay == nil else { return }
-        let paired = directory.relays.filter { $0.base != nil && directory.isPaired($0) }
-        let preferred = paired.first { $0.id == PairingStore.lastRelayId } ?? paired.first
-        if let preferred, let base = preferred.base, let token = PairingStore.token(for: preferred.id) {
-            connect(preferred, base: base, token: token)
-        } else {
-            offerPairingIfNeeded(timedOut: false)
-        }
-    }
-
-    private func connect(_ found: DiscoveredRelay, base: URL, token: String) {
-        relay = RelayClient(base: base, token: token)
-        directory.connectedId = found.id
-        PairingStore.lastRelayId = found.id
-        appURL = nil
-        Task { await loadApp() }
-    }
-
-    private func offerPairingIfNeeded(timedOut: Bool) {
-        guard relay == nil else { return }
-        let unpaired = directory.relays.filter { $0.base != nil && !directory.isPaired($0) }
-        if let first = unpaired.first {
-            showOffline("Pair with \(first.mac)", detail: "Open Settings to pair this iPad. The Mac asks you to allow it.")
-            if !offeredPairing, presentedViewController == nil {
-                offeredPairing = true
-                showSettings()
-            }
-        } else if timedOut, directory.relays.isEmpty {
-            showOffline("No Mac found", detail: "Start the relay on a Mac on this Wi-Fi.")
-        }
-    }
-
-    private func pair(_ found: DiscoveredRelay) async -> String? {
-        guard let base = found.base else { return "Still looking up that Mac's address." }
-        do {
-            let paired = try await RelayClient.pair(base: base, device: UIDevice.current.name)
-            PairingStore.save(token: paired.token, for: paired.id)
-            connect(found, base: base, token: paired.token)
-            return nil
-        } catch {
-            return error.localizedDescription
+        if let preferred = directory.relays.first(where: { $0.id == RelayDirectory.lastRelayId }) ?? directory.relays.first {
+            if RelayDirectory.lastRelayId == nil { RelayDirectory.lastRelayId = preferred.id }
+            connect(preferred)
         }
     }
 
     private func use(_ found: DiscoveredRelay) {
-        guard let base = found.base, let token = PairingStore.token(for: found.id) else { return }
-        connect(found, base: base, token: token)
+        RelayDirectory.lastRelayId = found.id
+        connect(found)
+    }
+
+    private func connect(_ found: DiscoveredRelay) {
+        directory.connected = found
+        appURL = nil
+        Task { await loadApp() }
+    }
+
+    private var isOffline: Bool {
+        if case .offline = page { true } else { false }
+    }
+
+    private func showNoMac() {
+        let firstTime = directory.remembersAny ? "" : " The first time, join the same Wi-Fi as the Mac so the iPad can find it."
+        showOffline("No Mac found", detail: "Start the relay on a Mac in your tailnet, and keep Tailscale connected on this iPad.\(firstTime)")
     }
 
     // MARK: Loading the dev app
 
     private func loadApp() async {
-        guard let relay else {
+        guard let connected = directory.connected else {
             web.scrollView.refreshControl?.endRefreshing()
-            offerPairingIfNeeded(timedOut: true)
+            showNoMac()
             return
         }
+        let relay = RelayClient(base: connected.base)
+        loadGeneration += 1
+        let generation = loadGeneration
+        page = .fetchingConfig(generation: generation)
         do {
             let config = try await relay.config()
-            if config.appUrl == appURL, web.url?.host == config.appUrl.host {
-                web.reload()
+            guard loadGeneration == generation else { return }
+            let navigation: WKNavigation?
+            if config.appUrl == appURL, Self.origin(of: web.url) == Self.origin(of: config.appUrl) {
+                navigation = web.reload()
             } else {
                 appURL = config.appUrl
-                web.load(URLRequest(url: config.appUrl))
+                navigation = web.load(URLRequest(url: config.appUrl))
             }
+            page = .navigating(navigation, key: config.projectKey)
         } catch {
+            guard loadGeneration == generation else { return }
             web.scrollView.refreshControl?.endRefreshing()
             showOffline("Can't reach the pencil relay at \(relay.base.absoluteString)", detail: error.localizedDescription)
         }
@@ -204,20 +192,24 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         webView.scrollView.refreshControl?.endRefreshing()
+        if case let .navigating(expected?, key) = page, expected === navigation { page = .shown(key: key, origin: Self.origin(of: webView.url)) }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         webView.scrollView.refreshControl?.endRefreshing()
+        if (error as NSError).code == NSURLErrorCancelled { return }
+        if case let .navigating(expected, _) = page, expected !== navigation { return }
         showOffline("Can't reach \(appURL?.absoluteString ?? "the dev server")", detail: error.localizedDescription)
     }
 
     private func showOffline(_ title: String, detail: String) {
+        page = .offline
         let escape = { (s: String) in s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;") }
         web.loadHTMLString("""
         <meta name="viewport" content="width=device-width">
         <body style="font:17px -apple-system;display:grid;place-items:center;height:90vh;margin:0;background:#0b0d12;color:#e8eaf0;text-align:center">
         <div><p style="font-size:22px;font-weight:600">\(escape(title))</p>
-        <p style="color:#8b93a7">\(escape(detail))<br><br>In your project on the Mac, run the dev server on Wi-Fi and start the relay:<br>
+        <p style="color:#8b93a7">\(escape(detail))<br><br>In your project on a Mac, run the dev server on its Tailscale address and start the relay:<br>
         <code>~/Developer/pencil-devtools/relay/pencil-relay --thread &lt;T3 thread id&gt;</code><br><br>Then pull down to retry.</p></div>
         """, baseURL: nil)
     }
@@ -412,7 +404,6 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
             settings: BrowserSettings.shared,
             currentPage: pane.currentPage,
             directory: directory,
-            pair: { [weak self] found in await self?.pair(found) },
             use: { [weak self] found in self?.use(found) },
             open: { [weak self] url in self?.pane.open(url) },
             signOutEverywhere: { [weak self] in await self?.pane.signOutEverywhere() },
@@ -491,22 +482,48 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         return ["captureIds": ids]
     }
 
+    private func shownProjectKey() throws -> String {
+        switch page {
+        case let .shown(key, origin) where origin == Self.origin(of: web.url):
+            return key
+        case .shown:
+            throw RelayError(errorDescription: "This page isn't the project's app, so the note has nowhere to go. Pull down to go back to it.")
+        case .fetchingConfig, .navigating:
+            throw RelayError(errorDescription: "The page is still loading from the Mac. Draw the note again once it shows.")
+        case .offline:
+            throw RelayError(errorDescription: "No page from a Mac is showing. Pull down to reload, then draw the note again.")
+        }
+    }
+
+    private static func origin(of url: URL?) -> String? {
+        guard let url, let scheme = url.scheme, let host = url.host() else { return nil }
+        return "\(scheme)://\(host):\(url.port ?? (scheme == "https" ? 443 : 80))"
+    }
+
     private func snapshot() async throws -> String {
+        let projectKey = try shownProjectKey()
         let image = try await web.takeSnapshot(configuration: nil)
+        guard (try? shownProjectKey()) == projectKey else { throw RelayError(errorDescription: "The page changed while sending. Draw the note again.") }
         guard let png = image.pngData() else { throw RelayError(errorDescription: "Could not encode the screenshot") }
         let id = UUID().uuidString
-        captures[id] = png
+        captures[id] = (png, projectKey)
         return id
     }
 
     private func send(_ json: [String: Any]) async throws -> Any {
         let shotRequests = json["shots"] as? [[String: Any]] ?? []
-        let shots: [[String: Any]] = try shotRequests.map { shot in
-            guard let captureId = shot["captureId"] as? String, let png = captures.removeValue(forKey: captureId) else {
+        let taken = try shotRequests.map { shot in
+            guard let captureId = shot["captureId"] as? String, let capture = captures.removeValue(forKey: captureId) else {
                 throw RelayError(errorDescription: "Screenshot went missing")
             }
-            return [
-                "imagePng": "data:image/png;base64,\(png.base64EncodedString())",
+            return (shot: shot, capture: capture)
+        }
+        guard let projectKey = taken.first?.capture.projectKey, taken.allSatisfy({ $0.capture.projectKey == projectKey }) else {
+            throw RelayError(errorDescription: "The page changed while sending. Draw the note again.")
+        }
+        let shots: [[String: Any]] = taken.map { shot, capture in
+            [
+                "imagePng": "data:image/png;base64,\(capture.png.base64EncodedString())",
                 "scrollY": shot["scrollY"] ?? 0,
                 "target": shot["target"] ?? NSNull(),
             ]
@@ -524,14 +541,15 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
                 "target": placement["target"] ?? NSNull(),
             ]
         }
+        guard let relay else { throw RelayError(errorDescription: "Not connected to a Mac. Start the relay on a Mac in your tailnet.") }
         let upload: [String: Any] = [
             "clientId": json["clientId"] ?? "",
+            "projectKey": projectKey,
             "url": json["url"] ?? "",
             "viewport": json["viewport"] ?? [:],
             "shots": shots,
             "references": references,
         ]
-        guard let relay else { throw RelayError(errorDescription: "Not connected to a Mac. Pair one in Settings.") }
         let reply = try await relay.upload(try JSONSerialization.data(withJSONObject: upload))
         for placement in placements { if let refId = placement["refId"] as? String { snips[refId] = nil } }
         return try JSONSerialization.jsonObject(with: reply)

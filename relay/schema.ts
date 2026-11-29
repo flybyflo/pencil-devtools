@@ -24,6 +24,7 @@ export const Shot = z.object({
 
 export const AnnotationInput = z.object({
   clientId: z.uuid(),
+  projectKey: z.string(),
   url: z.string(),
   viewport: z.object({ width: z.number(), height: z.number() }),
   shots: z.array(Shot).min(1).max(6),

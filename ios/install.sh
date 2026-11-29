@@ -22,4 +22,4 @@ xcodebuild -project PencilBrowser.xcodeproj -scheme PencilBrowser -destination "
   DEVELOPMENT_TEAM="$TEAM" build
 xcrun devicectl device install app --device "$DEVICE" build/Build/Products/Debug-iphoneos/PencilBrowser.app
 xcrun devicectl device process launch --device "$DEVICE" dev.flybyflo.PencilBrowser
-echo "Pencil app installed on $DEVICE. It finds and pairs with your Macs on its own."
+echo "Pencil app installed on $DEVICE. The first time, it finds a Mac on the same Wi-Fi. After that, it finds your Macs over Tailscale from any network."

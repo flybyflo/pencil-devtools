@@ -1,15 +1,15 @@
 import { execFile, spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { homedir, hostname, networkInterfaces } from "node:os";
+import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { parseArgs, promisify } from "node:util";
-import { z } from "zod";
 import { describeAnnotation } from "./prompt.ts";
 import { AnnotationInput, type JobView } from "./schema.ts";
 import { annotationStore, type Meta } from "./store.ts";
 import { t3Thread } from "./t3.ts";
+import { tailnet } from "./tailscale.ts";
 
 const { values: args } = parseArgs({
   options: {
@@ -22,22 +22,28 @@ const { values: args } = parseArgs({
 const MAX_BODY_BYTES = 40 * 1024 * 1024;
 const NEVER_STARTED_MS = 2 * 60 * 1000;
 
-const lanIp = Object.values(networkInterfaces())
-  .flat()
-  .find((net) => net?.family === "IPv4" && !net.internal)?.address ?? "127.0.0.1";
+const port = Number(args.port);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  console.error(`pencil relay: --port must be a port number from 1 to 65535, got ${args.port}`);
+  process.exit(1);
+}
+const tailscale = await tailnet(port).catch((err: unknown) => {
+  console.error(`pencil relay: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});
+const origin = `${tailscale.ip}:${port}`;
 const appUrl = reachable(args.app ?? "http://localhost:3000");
 const root = process.cwd();
+const projectKey = createHash("sha256").update(`${root}\n${appUrl}`).digest("hex").slice(0, 16);
 const store = annotationStore(root);
 const threadId = args.thread ?? process.env.PENCIL_T3_THREAD;
 const t3 = threadId ? t3Thread(process.env.PENCIL_T3_BIN ?? path.join(homedir(), ".t3/bin/t3"), threadId) : null;
-const token = await relayToken();
 const relayId = await persistent("id", () => randomUUID());
 const macName = await promisify(execFile)("scutil", ["--get", "ComputerName"]).then(
   ({ stdout }) => stdout.trim(),
   () => hostname().replace(".local", ""),
 );
-const PairRequest = z.object({ device: z.string().min(1).max(80) });
-let pairing = false;
+const admitted = new Set<string>();
 
 const server = createServer((req, res) => {
   handle(req, res).catch((err: unknown) => {
@@ -46,22 +52,17 @@ const server = createServer((req, res) => {
   });
 });
 
-server.listen(Number(args.port), "0.0.0.0", () => {
+server.listen(port, tailscale.ip, () => {
   console.log(`pencil relay for ${root}`);
   console.log(`  iPad app opens ${appUrl}`);
   console.log(`  annotations go to ${t3 ? `T3 thread ${threadId}` : "the MCP queue (no --thread given)"}`);
-  console.log(`  listening on http://${lanIp}:${args.port}`);
+  console.log(`  listening on http://${origin}, for your own devices in this tailnet only`);
   advertise();
 });
 
 function advertise() {
-  const project = path.basename(root);
-  const bonjour = spawn(
-    "dns-sd",
-    ["-R", `${macName} · ${project}`, "_pencil-relay._tcp", "local", String(args.port), `id=${relayId}`, `project=${project}`, `mac=${macName}`],
-    { stdio: "ignore" },
-  );
-  bonjour.on("error", () => console.log("  (Bonjour unavailable; pair the iPad by address)"));
+  const bonjour = spawn("dns-sd", ["-R", macName, "_pencil-relay._tcp", "local", String(port), `url=http://${origin}`], { stdio: "ignore" });
+  bonjour.on("error", () => console.log("  (Bonjour unavailable; iPads that already know this Mac still find it)"));
   const stop = () => {
     bonjour.kill();
     process.exit(0);
@@ -71,13 +72,33 @@ function advertise() {
   process.on("exit", () => bonjour.kill());
 }
 
+type Admission = { ok: true; device: string } | { ok: false; reason: string };
+
+async function admit(req: IncomingMessage): Promise<Admission> {
+  if (req.headers["x-pencil"] !== "1") return { ok: false, reason: "missing X-Pencil: 1 header" };
+  if (req.headers.host !== origin) return { ok: false, reason: `Host must be ${origin}` };
+  const peer = req.socket.remoteAddress ? await tailscale.whois(req.socket.remoteAddress) : null;
+  if (!peer) return { ok: false, reason: "not a device in this tailnet" };
+  if (!peer.mine) return { ok: false, reason: `${peer.name} belongs to another Tailscale user` };
+  return { ok: true, device: peer.name };
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse) {
-  if (req.method === "POST" && req.url === "/pair") return pair(req, res);
-  if (req.headers.authorization !== `Bearer ${token}`) return send(res, 401, { error: "bad token" });
+  const admission = await admit(req);
+  if (!admission.ok) {
+    console.log(`refused ${req.socket.remoteAddress ?? "unknown address"}: ${admission.reason}`);
+    return send(res, 403, { error: admission.reason });
+  }
+  if (!admitted.has(admission.device)) {
+    admitted.add(admission.device);
+    console.log(`${admission.device} connected`);
+  }
   const url = new URL(req.url ?? "/", "http://relay");
   const [, resource, id, extra] = url.pathname.split("/");
 
-  if (req.method === "GET" && resource === "config") return send(res, 200, { appUrl, project: path.basename(root), id: relayId, mac: macName });
+  if (req.method === "GET" && resource === "config") {
+    return send(res, 200, { appUrl, project: path.basename(root), projectKey, id: relayId, mac: macName, macs: await tailscale.macs() });
+  }
 
   if (req.method === "POST" && resource === "annotations" && !id) {
     const raw = await body(req);
@@ -89,6 +110,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (json === undefined) return send(res, 400, { error: "invalid JSON" });
     const parsed = AnnotationInput.safeParse(json);
     if (!parsed.success) return send(res, 400, { error: parsed.error.issues });
+    if (parsed.data.projectKey !== projectKey) return send(res, 409, { error: "this relay now serves another project" });
     const { clientId, url: pageUrl, viewport, shots, references } = parsed.data;
     const added = await store.add(clientId, { url: pageUrl, viewport, createdAt: new Date().toISOString() }, shots, references);
     if (!added.isNew) return send(res, 200, { id: added.id, state: "waiting", text: "Sent." } satisfies JobView);
@@ -213,12 +235,8 @@ When done, write one short sentence summarizing the change to ${store.replyPath(
 
 function reachable(raw: string) {
   const url = new URL(raw);
-  if (url.hostname === "localhost" || url.hostname === "127.0.0.1") url.hostname = lanIp;
+  if (url.hostname === "localhost" || url.hostname === "127.0.0.1") url.hostname = tailscale.ip;
   return url.toString();
-}
-
-function relayToken() {
-  return persistent("token", () => randomBytes(24).toString("hex"));
 }
 
 async function persistent(name: string, create: () => string) {
@@ -229,26 +247,6 @@ async function persistent(name: string, create: () => string) {
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, fresh, { mode: 0o600 });
   return fresh;
-}
-
-async function pair(req: IncomingMessage, res: ServerResponse) {
-  const raw = await body(req);
-  const parsed = PairRequest.safeParse(parseJson(raw ?? ""));
-  if (!parsed.success) return send(res, 400, { error: "expected { device }" });
-  if (pairing) return send(res, 409, { error: "another pairing request is waiting on the Mac" });
-  pairing = true;
-  try {
-    const device = parsed.data.device.replaceAll('"', "").replaceAll("\\", "");
-    const question = `Allow \u201c${device}\u201d to send Pencil notes for ${path.basename(root)} to this Mac?`;
-    const script = `display dialog "${question}" buttons {"Deny", "Allow"} default button "Allow" with title "Pencil" giving up after 60`;
-    console.log(`pairing request from ${device}; answer the dialog on this Mac`);
-    const answer = await promisify(execFile)("osascript", ["-e", script]).then(({ stdout }) => stdout, () => "");
-    const allowed = answer.includes("button returned:Allow") && !answer.includes("gave up:true");
-    console.log(allowed ? `paired ${device}` : `refused ${device}`);
-    return allowed ? send(res, 200, { id: relayId, token }) : send(res, 403, { error: "not allowed on the Mac" });
-  } finally {
-    pairing = false;
-  }
 }
 
 async function body(req: IncomingMessage): Promise<string | null> {

@@ -4,7 +4,6 @@ struct SettingsView: View {
     @Bindable var settings: BrowserSettings
     let currentPage: (title: String, url: URL)?
     let directory: RelayDirectory
-    let pair: (DiscoveredRelay) async -> String?
     let use: (DiscoveredRelay) -> Void
     let open: (URL) -> Void
     let signOutEverywhere: () async -> Void
@@ -15,8 +14,6 @@ struct SettingsView: View {
     @State private var newAddress = ""
     @State private var confirmingSignOut = false
     @State private var signedOut = false
-    @State private var pairingId: String?
-    @State private var pairingProblem: String?
 
     var body: some View {
         NavigationStack {
@@ -56,35 +53,20 @@ struct SettingsView: View {
                         Text(relay.project).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if relay.id == directory.connectedId {
+                    if relay.id == directory.connected?.id {
                         Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green).labelStyle(.titleAndIcon)
-                    } else if directory.isPaired(relay) {
+                    } else {
                         Button("Use") {
                             use(relay)
                             dismiss()
                         }
-                    } else if pairingId == relay.id {
-                        Label("Allow it on the Mac…", systemImage: "hourglass").foregroundStyle(.secondary)
-                    } else {
-                        Button("Pair") {
-                            Task {
-                                pairingId = relay.id
-                                pairingProblem = await pair(relay)
-                                pairingId = nil
-                                if pairingProblem == nil { dismiss() }
-                            }
-                        }
-                        .disabled(relay.base == nil || pairingId != nil)
                     }
                 }
-            }
-            if let pairingProblem {
-                Text(pairingProblem).foregroundStyle(.red)
             }
         } header: {
             Text("Macs")
         } footer: {
-            Text("Start relay/pencil-relay in your project on a Mac on the same Wi-Fi. Pairing asks you to allow this iPad on the Mac, once per Mac.")
+            Text("Start relay/pencil-relay in your project on any Mac in your tailnet. Keep Tailscale connected on this iPad and the Mac. The first time, the iPad needs the same Wi-Fi as one Mac. After that, it finds your Macs from any network.")
         }
     }
 
