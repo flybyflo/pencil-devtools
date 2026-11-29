@@ -360,7 +360,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         Task {
             do {
                 let reply: Any = switch type {
-                case "capture": try await capture(json["rect"] as? [String: Any] ?? [:])
+                case "capture": try await capture(json)
                 case "send": try await send(json)
                 case "status": try await status(json["ids"] as? [String] ?? [])
                 default: throw RelayError(errorDescription: "Unknown message \(type)")
@@ -373,30 +373,55 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         }
     }
 
-    private func capture(_ rect: [String: Any]) async throws -> [String: Any] {
-        let number = { (key: String) in (rect[key] as? NSNumber)?.doubleValue ?? 0 }
-        let area = CGRect(x: number("x"), y: number("y"), width: number("width"), height: number("height"))
-        guard area.width > 0, area.height > 0 else { throw RelayError(errorDescription: "Nothing to capture") }
-        let config = WKPDFConfiguration()
-        config.rect = area
-        let pdf = try await web.pdf(configuration: config)
-        guard let provider = CGDataProvider(data: pdf as CFData),
-              let page = CGPDFDocument(provider)?.page(at: 1)
-        else { throw RelayError(errorDescription: "Could not render the screenshot") }
-        let box = page.getBoxRect(.mediaBox)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 2
-        let image = UIGraphicsImageRenderer(size: box.size, format: format).image { context in
-            UIColor.white.setFill()
-            context.fill(CGRect(origin: .zero, size: box.size))
-            context.cgContext.translateBy(x: 0, y: box.height)
-            context.cgContext.scaleBy(x: 1, y: -1)
-            context.cgContext.drawPDFPage(page)
+    private func capture(_ json: [String: Any]) async throws -> [String: Any] {
+        if json["mode"] as? String == "visible" { return ["captureIds": [try await snapshot()]] }
+        let areas = (json["areas"] as? [[String: Any]] ?? []).map { area in
+            CGRect(
+                x: (area["x"] as? NSNumber)?.doubleValue ?? 0,
+                y: (area["y"] as? NSNumber)?.doubleValue ?? 0,
+                width: (area["width"] as? NSNumber)?.doubleValue ?? 0,
+                height: (area["height"] as? NSNumber)?.doubleValue ?? 0
+            )
         }
+        let scrollView = web.scrollView
+        let saved = (zoom: scrollView.zoomScale, offset: scrollView.contentOffset)
+        let cover = UIImageView(image: try await web.takeSnapshot(configuration: nil))
+        cover.frame = web.frame
+        view.insertSubview(cover, aboveSubview: web)
+
+        var ids: [String] = []
+        var failure: Error?
+        let base = scrollView.minimumZoomScale
+        scrollView.setZoomScale(base, animated: false)
+        for area in areas {
+            let maxY = max(0, scrollView.contentSize.height - scrollView.bounds.height)
+            scrollView.setContentOffset(CGPoint(x: 0, y: min(area.minY * base, maxY)), animated: false)
+            try? await Task.sleep(for: .milliseconds(120))
+            do {
+                ids.append(try await snapshot())
+            } catch {
+                failure = error
+                break
+            }
+        }
+
+        scrollView.setZoomScale(saved.zoom, animated: false)
+        scrollView.setContentOffset(saved.offset, animated: false)
+        try? await Task.sleep(for: .milliseconds(150))
+        if scrollView.zoomScale != saved.zoom { scrollView.setZoomScale(saved.zoom, animated: false) }
+        if scrollView.contentOffset != saved.offset { scrollView.setContentOffset(saved.offset, animated: false) }
+        UIView.animate(withDuration: 0.2, animations: { cover.alpha = 0 }, completion: { _ in cover.removeFromSuperview() })
+
+        if let failure { throw failure }
+        return ["captureIds": ids]
+    }
+
+    private func snapshot() async throws -> String {
+        let image = try await web.takeSnapshot(configuration: nil)
         guard let png = image.pngData() else { throw RelayError(errorDescription: "Could not encode the screenshot") }
         let id = UUID().uuidString
         captures[id] = png
-        return ["captureId": id]
+        return id
     }
 
     private func send(_ json: [String: Any]) async throws -> Any {
