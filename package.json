@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "dev:ipad": "next dev -H $(ipconfig getifaddr en0)",
+    "dev:ipad": "next dev -H $(tailscale ip -4 2>/dev/null || /Applications/Tailscale.app/Contents/MacOS/Tailscale ip -4)",
     "ios:install": "sh ios/install.sh"
   },
   "dependencies": {

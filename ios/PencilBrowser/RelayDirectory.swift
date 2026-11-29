@@ -1,111 +1,93 @@
 import Foundation
 import Network
 import Observation
-import Security
 
 struct DiscoveredRelay: Identifiable, Hashable, Sendable {
     let id: String
     let mac: String
     let project: String
-    var base: URL?
+    let projectKey: String
+    let base: URL
 }
 
 @MainActor
 @Observable
 final class RelayDirectory {
     private(set) var relays: [DiscoveredRelay] = []
-    var connectedId: String?
+    var connected: DiscoveredRelay?
     @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored private var browser: NWBrowser?
-    @ObservationIgnored private var resolving: [String: NWConnection] = [:]
+    @ObservationIgnored private var known = Set(
+        (UserDefaults.standard.stringArray(forKey: knownKey) ?? []).compactMap(URL.init(string:)).filter(isTailnet)
+    )
+    @ObservationIgnored private var probing = false
 
-    func start() {
-        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_pencil-relay._tcp", domain: nil), using: .tcp)
-        browser.browseResultsChangedHandler = { [weak self] results, _ in
-            Task { @MainActor in self?.update(results) }
-        }
-        browser.start(queue: .main)
-        self.browser = browser
-    }
-
-    func isPaired(_ relay: DiscoveredRelay) -> Bool {
-        PairingStore.token(for: relay.id) != nil
-    }
-
-    private func update(_ results: Set<NWBrowser.Result>) {
-        var next: [DiscoveredRelay] = []
-        for result in results {
-            guard case let .bonjour(txt) = result.metadata, let id = txt["id"] else { continue }
-            let known = relays.first { $0.id == id }
-            next.append(DiscoveredRelay(id: id, mac: txt["mac"] ?? "Mac", project: txt["project"] ?? "", base: known?.base))
-            if known?.base == nil { resolve(id: id, endpoint: result.endpoint) }
-        }
-        relays = next.sorted { ($0.mac, $0.project) < ($1.mac, $1.project) }
-        onChange?()
-    }
-
-    private func resolve(id: String, endpoint: NWEndpoint) {
-        guard resolving[id] == nil else { return }
-        let parameters = NWParameters.tcp
-        if let ip = parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options { ip.version = .v4 }
-        let connection = NWConnection(to: endpoint, using: parameters)
-        resolving[id] = connection
-        connection.stateUpdateHandler = { [weak self] state in
-            Task { @MainActor in self?.resolved(id: id, connection: connection, state: state) }
-        }
-        connection.start(queue: .main)
-    }
-
-    private func resolved(id: String, connection: NWConnection, state: NWConnection.State) {
-        switch state {
-        case .ready:
-            if case let .hostPort(host, port) = connection.currentPath?.remoteEndpoint,
-               let index = relays.firstIndex(where: { $0.id == id }) {
-                let address = "\(host)".split(separator: "%").first.map(String.init) ?? "\(host)"
-                relays[index].base = URL(string: "http://\(address):\(port)")
-                onChange?()
-            }
-            connection.cancel()
-            resolving[id] = nil
-        case .failed, .cancelled:
-            resolving[id] = nil
-        default:
-            break
-        }
-    }
-}
-
-enum PairingStore {
-    private static let service = "dev.flybyflo.PencilBrowser.relay"
+    private static let knownKey = "relayURLs"
     private static let lastKey = "lastRelayId"
+
+    var remembersAny: Bool { !known.isEmpty }
 
     static var lastRelayId: String? {
         get { UserDefaults.standard.string(forKey: lastKey) }
         set { UserDefaults.standard.set(newValue, forKey: lastKey) }
     }
 
-    static func token(for id: String) -> String? {
-        var result: CFTypeRef?
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: id,
-            kSecReturnData as String: true,
-        ]
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+    func start() {
+        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_pencil-relay._tcp", domain: nil), using: .tcp)
+        browser.browseResultsChangedHandler = { [weak self] results, _ in
+            let advertised = results.compactMap { result -> URL? in
+                guard case let .bonjour(txt) = result.metadata, let url = txt["url"] else { return nil }
+                return URL(string: url)
+            }
+            Task { @MainActor in self?.remember(advertised) }
+        }
+        browser.start(queue: .main)
+        self.browser = browser
+        Task { [weak self] in
+            while let self {
+                await self.probe()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
     }
 
-    static func save(token: String, for id: String) {
-        let match: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: id,
-        ]
-        SecItemDelete(match as CFDictionary)
-        var item = match
-        item[kSecValueData as String] = Data(token.utf8)
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(item as CFDictionary, nil)
+    private func remember(_ urls: [URL]) {
+        let fresh = urls.filter { Self.isTailnet($0) && !known.contains($0) }
+        guard !fresh.isEmpty else { return }
+        known.formUnion(fresh)
+        UserDefaults.standard.set(known.map(\.absoluteString).sorted(), forKey: Self.knownKey)
+        Task { await probe() }
+    }
+
+    private func probe() async {
+        guard !probing else { return }
+        probing = true
+        defer { probing = false }
+        let bases = known
+        let answers = await withTaskGroup(of: (base: URL, config: RelayConfig)?.self) { group in
+            for base in bases {
+                group.addTask { (try? await RelayClient(base: base).config()).map { (base, $0) } }
+            }
+            var answers: [(base: URL, config: RelayConfig)] = []
+            for await answer in group {
+                if let answer { answers.append(answer) }
+            }
+            return answers
+        }
+        remember(answers.flatMap(\.config.macs))
+        var byId: [String: DiscoveredRelay] = [:]
+        for (base, config) in answers.sorted(by: { $0.base.absoluteString < $1.base.absoluteString }) where byId[config.id] == nil {
+            byId[config.id] = DiscoveredRelay(id: config.id, mac: config.mac, project: config.project, projectKey: config.projectKey, base: base)
+        }
+        let found = byId.values.sorted { ($0.mac, $0.project) < ($1.mac, $1.project) }
+        guard found != relays else { return }
+        relays = found
+        onChange?()
+    }
+
+    private nonisolated static func isTailnet(_ url: URL) -> Bool {
+        guard url.scheme == "http", let host = url.host(), let address = IPv4Address(host) else { return false }
+        let octets = [UInt8](address.rawValue)
+        return octets[0] == 100 && (64...127).contains(octets[1])
     }
 }
