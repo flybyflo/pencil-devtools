@@ -13,7 +13,7 @@ export const Reference = z.object({
   imagePng: z.string().startsWith("data:image/png;base64,"),
   sourceUrl: z.string(),
   styles: z.array(z.record(z.string(), z.string())).max(20),
-  target: Target,
+  target: Target.nullable(),
 });
 
 export const AnnotationInput = z.object({
