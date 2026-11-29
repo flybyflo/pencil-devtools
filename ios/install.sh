@@ -7,6 +7,13 @@ import json, sys
 devices = json.load(sys.stdin)["result"]["devices"]
 print(next(d["hardwareProperties"]["udid"] for d in devices if d["hardwareProperties"]["deviceType"] == "iPad"))
 ')}"
+TEAM="${PENCIL_TEAM:-$(security find-certificate -c "Apple Development" -p 2>/dev/null \
+  | openssl x509 -noout -subject -nameopt multiline 2>/dev/null \
+  | awk -F' = ' '/organizationalUnitName/ { print $2; exit }')}"
+if [ -z "$TEAM" ]; then
+  echo "No Apple Development certificate found. Set PENCIL_TEAM to your Apple Developer Team ID." >&2
+  exit 1
+fi
 RELAY="http://$(ipconfig getifaddr en0):4848"
 TOKEN_FILE="$HOME/.config/pencil-relay/token"
 if [ ! -s "$TOKEN_FILE" ]; then
@@ -18,7 +25,7 @@ fi
 xcodegen generate --quiet
 xcodebuild -project PencilBrowser.xcodeproj -scheme PencilBrowser -destination "id=$DEVICE" \
   -derivedDataPath build -allowProvisioningUpdates -allowProvisioningDeviceRegistration -quiet \
-  PENCIL_RELAY="$RELAY" PENCIL_TOKEN="$(cat "$TOKEN_FILE")" build
+  DEVELOPMENT_TEAM="$TEAM" PENCIL_RELAY="$RELAY" PENCIL_TOKEN="$(cat "$TOKEN_FILE")" build
 xcrun devicectl device install app --device "$DEVICE" build/Build/Products/Debug-iphoneos/PencilBrowser.app
 xcrun devicectl device process launch --device "$DEVICE" dev.flybyflo.PencilBrowser
 echo "Pencil app installed on $DEVICE, talking to the relay at $RELAY"

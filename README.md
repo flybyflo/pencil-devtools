@@ -26,7 +26,7 @@ Install or update the app with the iPad plugged in or paired in Xcode:
 pnpm ios:install       # needs Xcode and xcodegen; picks the first paired iPad, or set PENCIL_DEVICE
 ```
 
-The script bakes this Mac's Wi-Fi IP and the relay token (`~/.config/pencil-relay/token`) into the app. Run it again if the IP changes.
+It signs with the Team ID from your Apple Development certificate (or set `PENCIL_TEAM`). The script bakes this Mac's Wi-Fi IP and the relay token (`~/.config/pencil-relay/token`) into the app. Run it again if the IP changes.
 
 ## On the iPad
 
