@@ -61,11 +61,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (json === undefined) return send(res, 400, { error: "invalid JSON" });
     const parsed = AnnotationInput.safeParse(json);
     if (!parsed.success) return send(res, 400, { error: parsed.error.issues });
-    const { clientId, url: pageUrl, viewport, imagePng, target, references } = parsed.data;
-    const png = Buffer.from(imagePng.slice("data:image/png;base64,".length), "base64");
-    const added = await store.add(clientId, { url: pageUrl, viewport, target, createdAt: new Date().toISOString() }, png, references);
+    const { clientId, url: pageUrl, viewport, shots, references } = parsed.data;
+    const added = await store.add(clientId, { url: pageUrl, viewport, createdAt: new Date().toISOString() }, shots, references);
     if (!added.isNew) return send(res, 200, { id: added.id, state: "waiting", text: "Sent." } satisfies JobView);
-    console.log(`annotation ${added.id}${target ? ` on ${target.label}` : ""}, ${references.length} reference(s)`);
+    const target = added.meta.target;
+    console.log(`annotation ${added.id}${target ? ` on ${target.label}` : ""}, ${shots.length} screenshot(s), ${references.length} reference(s)`);
     void pump();
     return send(res, 200, { id: added.id, state: "waiting", text: "Sent." } satisfies JobView);
   }
@@ -172,7 +172,7 @@ if (t3) setInterval(() => void pump(), 2000);
 
 async function sendToT3(id: string, meta: Meta) {
   if (!t3 || !(await store.claim(id))) return;
-  const message = `${describeAnnotation(store.imagePath(id), meta)}
+  const message = `${describeAnnotation(meta)}
 
 Find the code in ${root} that renders what I marked and make the change. The dev server hot-reloads, so don't restart it. The iPad shows your latest chat message as live progress next to my note, so keep messages short while you work.
 

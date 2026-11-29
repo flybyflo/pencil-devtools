@@ -16,11 +16,10 @@ type BridgeMessage =
   | { type: "capture" }
   | {
       type: "send";
-      captureId: string;
       clientId: string;
       url: string;
       viewport: { width: number; height: number };
-      target: Target | null;
+      shots: { captureId: string; scrollY: number; target: Target | null }[];
       references: { refId: string; target: Target | null }[];
     }
   | { type: "status"; ids: string[] };
@@ -356,29 +355,45 @@ function mount() {
     try {
       const strokes = items.flatMap((item) => (item.kind === "stroke" ? [item.stroke] : []));
       const stickers = items.flatMap((item) => (item.kind === "ref" ? [item.sticker] : []));
-      const references = stickers.map((sticker) => ({ refId: sticker.refId, target: stickerTarget(sticker, strokes) }));
       const onSticker = (p: Point) =>
         stickers.some((s) => p.x >= s.box.x && p.x <= s.box.x + s.box.width && p.y >= s.box.y && p.y <= s.box.y + s.box.height);
-      const notes = strokes.filter((stroke) => !onSticker(stroke[0]));
-      const target = notes.length > 0 ? inkTarget(host, notes) : null;
 
+      const shots: { captureId: string; scrollY: number; target: Target | null }[] = [];
+      const stickerTargets = new Map<Sticker, Target | null>();
+      const start = { left: window.scrollX, top: window.scrollY };
+      const groups = groupByScreen(items);
+      if (groups.length > 1) showStatus(`Capturing ${groups.length} screenshots…`);
       root.classList.add("capturing");
-      await nextPaint();
-      const { captureId } = await call<{ captureId: string }>({ type: "capture" }).finally(() =>
-        root.classList.remove("capturing"),
-      );
+      try {
+        for (const group of groups) {
+          scrollToShow(boundsOfItems(group));
+          syncScroll();
+          await nextPaint();
+          const groupStrokes = group.flatMap((item) => (item.kind === "stroke" ? [item.stroke] : []));
+          const notes = groupStrokes.filter((stroke) => !onSticker(stroke[0]));
+          for (const item of group) if (item.kind === "ref") stickerTargets.set(item.sticker, stickerTarget(item.sticker, strokes));
+          const { captureId } = await call<{ captureId: string }>({ type: "capture" });
+          shots.push({ captureId, scrollY: window.scrollY, target: notes.length > 0 ? inkTarget(host, notes) : null });
+        }
+      } finally {
+        window.scrollTo({ ...start, behavior: "instant" });
+        syncScroll();
+        root.classList.remove("capturing");
+      }
+      const references = stickers.map((sticker) => ({ refId: sticker.refId, target: stickerTargets.get(sticker) ?? null }));
 
       showStatus("Sending…");
       const view = await call<JobView>({
         type: "send",
-        captureId,
         clientId,
         url: location.href,
         viewport: { width: window.innerWidth, height: window.innerHeight },
-        target,
+        shots,
         references,
       });
-      const regions = [target, ...references.map((ref) => ref.target)].filter((t): t is Target => t !== null);
+      const regions = [...shots.map((shot) => shot.target), ...references.map((ref) => ref.target)].filter(
+        (t): t is Target => t !== null,
+      );
       jobs.push({ id: view.id, path: location.pathname, regions, strokes, view, finishedAt: null });
       saveJobs(jobs);
       removeDraftItems(items);
@@ -517,6 +532,46 @@ function newId() {
   b[8] = (b[8] & 0x3f) | 0x80;
   const hex = [...b].map((n) => n.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+const MAX_SHOTS = 6;
+const SCREEN_MARGIN = 48;
+
+function boxOf(item: DraftItem): Rect {
+  return item.kind === "stroke" ? bounds(item.stroke) : item.sticker.box;
+}
+
+function boundsOfItems(items: DraftItem[]): Rect {
+  const boxes = items.map(boxOf);
+  const x = Math.min(...boxes.map((b) => b.x));
+  const y = Math.min(...boxes.map((b) => b.y));
+  return {
+    x,
+    y,
+    width: Math.max(...boxes.map((b) => b.x + b.width)) - x,
+    height: Math.max(...boxes.map((b) => b.y + b.height)) - y,
+  };
+}
+
+function groupByScreen(items: DraftItem[]): DraftItem[][] {
+  const sorted = [...items].sort((a, b) => boxOf(a).y - boxOf(b).y);
+  const groups: { top: number; items: DraftItem[] }[] = [];
+  for (const item of sorted) {
+    const box = boxOf(item);
+    const current = groups.at(-1);
+    const fits = current && box.y + box.height - current.top <= window.innerHeight - SCREEN_MARGIN;
+    if (current && (fits || groups.length === MAX_SHOTS)) current.items.push(item);
+    else groups.push({ top: box.y, items: [item] });
+  }
+  return groups.map((group) => group.items);
+}
+
+function scrollToShow(box: Rect) {
+  const visible = box.y >= window.scrollY && box.y + box.height <= window.scrollY + window.innerHeight;
+  if (visible) return;
+  const maxTop = document.documentElement.scrollHeight - window.innerHeight;
+  const top = clamp(box.y + box.height / 2 - window.innerHeight / 2, 0, maxTop);
+  window.scrollTo({ left: window.scrollX, top, behavior: "instant" });
 }
 
 function nextPaint() {

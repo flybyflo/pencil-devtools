@@ -379,8 +379,16 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
     }
 
     private func send(_ json: [String: Any]) async throws -> Any {
-        guard let captureId = json["captureId"] as? String, let png = captures.removeValue(forKey: captureId) else {
-            throw RelayError(errorDescription: "Screenshot went missing")
+        let shotRequests = json["shots"] as? [[String: Any]] ?? []
+        let shots: [[String: Any]] = try shotRequests.map { shot in
+            guard let captureId = shot["captureId"] as? String, let png = captures.removeValue(forKey: captureId) else {
+                throw RelayError(errorDescription: "Screenshot went missing")
+            }
+            return [
+                "imagePng": "data:image/png;base64,\(png.base64EncodedString())",
+                "scrollY": shot["scrollY"] ?? 0,
+                "target": shot["target"] ?? NSNull(),
+            ]
         }
         let placements = json["references"] as? [[String: Any]] ?? []
         let references: [[String: Any]] = try placements.map { placement in
@@ -399,8 +407,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
             "clientId": json["clientId"] ?? "",
             "url": json["url"] ?? "",
             "viewport": json["viewport"] ?? [:],
-            "imagePng": "data:image/png;base64,\(png.base64EncodedString())",
-            "target": json["target"] ?? NSNull(),
+            "shots": shots,
             "references": references,
         ]
         let reply = try await relay.upload(try JSONSerialization.data(withJSONObject: upload))

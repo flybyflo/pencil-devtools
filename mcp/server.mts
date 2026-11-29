@@ -33,8 +33,8 @@ Returns "no annotation" on timeout; call it again to keep waiting.`,
         });
         return {
           content: [
-            { type: "text" as const, text: `Annotation ${id}\n${describeAnnotation(store.imagePath(id), meta)}` },
-            await image(store.imagePath(id)),
+            { type: "text" as const, text: `Annotation ${id}\n${describeAnnotation(meta)}` },
+            ...(await Promise.all(meta.shots.map((shot) => image(shot.image)))),
             ...(await Promise.all(meta.references.map((ref) => image(ref.image)))),
           ],
         };
