@@ -5,10 +5,15 @@ import { z } from "zod";
 const run = promisify(execFile);
 
 const ThreadShow = z.object({
+  thread: z.object({ activeRunId: z.string().nullable() }),
   messages: z.array(z.object({ role: z.string(), runId: z.string().nullable(), text: z.string() })),
 });
 
-export type Progress = { state: "waiting" | "working"; text: string };
+export type Progress = { state: "waiting" | "working" | "failed"; text: string };
+
+const SendResult = z.object({ runId: z.string() });
+
+export const PROMPT_START = "Pencil annotation from the iPad";
 
 const CACHE_MS = 1500;
 
@@ -26,13 +31,23 @@ export function t3Thread(bin: string, threadId: string) {
   };
 
   return {
-    send: (message: string) => run(bin, ["thread", "send", threadId, message]).then(() => undefined),
+    async send(message: string): Promise<string | null> {
+      const { stdout } = await run(bin, ["thread", "send", threadId, message, "--json"]);
+      console.log(`t3 thread send: ${stdout.trim()}`);
+      const parsed = SendResult.safeParse(JSON.parse(stdout));
+      return parsed.success ? parsed.data.runId : null;
+    },
 
-    async progress(jobId: string): Promise<Progress> {
-      const { messages } = await show();
-      const runId = messages.find((m) => m.role === "user" && m.text.includes(jobId))?.runId;
+    async progress(jobId: string, knownRunId: string | null): Promise<Progress> {
+      const { thread, messages } = await show();
+      const runId =
+        knownRunId ??
+        messages.find((m) => m.role === "user" && m.text.startsWith(PROMPT_START) && m.text.includes(jobId))?.runId;
       if (!runId) return { state: "waiting", text: "Queued behind the agent's current task." };
-      const said = messages.filter((m) => m.role === "assistant" && m.runId === runId).at(-1)?.text;
+      const inRun = messages.filter((m) => m.runId === runId);
+      if (thread.activeRunId !== runId && inRun.length === 0) return { state: "waiting", text: "Queued behind the agent's current task." };
+      if (thread.activeRunId !== runId) return { state: "failed", text: "The agent finished without writing a summary." };
+      const said = inRun.filter((m) => m.role === "assistant").at(-1)?.text;
       return { state: "working", text: said ? firstSentence(said) : "Reading your note…" };
     },
   };

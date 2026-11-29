@@ -7,7 +7,7 @@ type PinnedRef = { refId: string; thumb: string; target: Target };
 
 type DraftItem = { kind: "stroke"; stroke: Stroke; path: SVGPathElement } | { kind: "ref"; ref: PinnedRef };
 
-type SavedJob = { id: string; regions: Target[]; strokes: Stroke[] };
+type SavedJob = { id: string; path: string; regions: Target[]; strokes: Stroke[] };
 type TrackedJob = SavedJob & { view: JobView; finishedAt: number | null };
 
 type ReferenceDetail = { refId: string; thumb: string; x: number; y: number };
@@ -17,6 +17,7 @@ type BridgeMessage =
   | {
       type: "send";
       captureId: string;
+      clientId: string;
       url: string;
       viewport: { width: number; height: number };
       target: Target | null;
@@ -26,10 +27,12 @@ type BridgeMessage =
 
 type TouchWithType = Touch & { touchType?: "stylus" | "direct" };
 
+type PencilApi = { send(): void; undo(): void; reference(detail: ReferenceDetail): void };
+
 declare global {
   interface Window {
     webkit?: { messageHandlers: { pencil?: { postMessage(body: string): Promise<string> } } };
-    __pencilOverlay?: boolean;
+    __pencil?: PencilApi;
   }
 }
 
@@ -60,7 +63,7 @@ svg { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: no
 .pill.failed { background: #ff453a; }
 .pin { position: fixed; width: 128px; border-radius: 10px; overflow: hidden; border: 2px solid #bf5af2; box-shadow: 0 6px 20px rgba(0,0,0,.35); background: #1c1c1e; }
 .pin img { display: block; width: 100%; }
-.pin span { position: absolute; top: 4px; left: 4px; font-size: 11px; font-weight: 700; color: #fff; background: #bf5af2; border-radius: 6px; padding: 2px 6px; }
+.ref-label { font-size: 14px; font-weight: 800; fill: #bf5af2; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
 .status { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; font-size: 13px; background: #1c1c1e; color: #fff; border-radius: 10px; padding: 8px 12px; max-width: min(360px, calc(100vw - 32px)); box-shadow: 0 4px 16px rgba(0,0,0,.25); pointer-events: none; }
 .status.failed { background: #ff453a; }
 .status[hidden] { display: none; }
@@ -73,8 +76,7 @@ async function call<T>(message: BridgeMessage): Promise<T> {
   return JSON.parse(await bridge.postMessage(JSON.stringify(message))) as T;
 }
 
-if (bridge && !window.__pencilOverlay) {
-  window.__pencilOverlay = true;
+if (bridge && !window.__pencil) {
   if (document.body) mount();
   else document.addEventListener("DOMContentLoaded", mount, { once: true });
 }
@@ -104,6 +106,8 @@ function mount() {
   let drawing: { pointerId: number; points: Point[]; path: SVGPathElement } | null = null;
   let draft: DraftItem[] = [];
   let sending = false;
+  let polling = false;
+  let draftId = newId();
   let lastStrokeEnd = 0;
   let jobs: TrackedJob[] = loadJobs();
 
@@ -129,7 +133,7 @@ function mount() {
   }
 
   function onPointerDown(e: PointerEvent) {
-    if (isOurs(e) || drawing || e.pointerType !== "pen") return;
+    if (isOurs(e) || drawing || sending || e.pointerType !== "pen") return;
     e.preventDefault();
     e.stopPropagation();
     const path = strokePath();
@@ -154,7 +158,7 @@ function mount() {
     drawing = null;
     lastStrokeEnd = performance.now();
     if (e.type === "pointercancel") d.path.remove();
-    else draft.push({ kind: "stroke", stroke: d.points, path: d.path });
+    else addDraft({ kind: "stroke", stroke: d.points, path: d.path });
   }
 
   function swallowClick(e: MouseEvent) {
@@ -170,21 +174,28 @@ function mount() {
     if ([...e.changedTouches].some((t) => (t as TouchWithType).touchType === "stylus")) e.preventDefault();
   }
 
+  function addDraft(item: DraftItem) {
+    draft.push(item);
+    draftId = newId();
+    wake();
+  }
+
   function removeDraftItems(items: DraftItem[]) {
     for (const item of items) if (item.kind === "stroke") item.path.remove();
     draft = draft.filter((item) => !items.includes(item));
+    draftId = newId();
     wake();
   }
 
   function undo() {
     const last = draft.at(-1);
-    if (last) removeDraftItems([last]);
+    if (last && !sending) removeDraftItems([last]);
   }
 
-  function onReference(e: Event) {
-    const { refId, thumb, x, y } = (e as CustomEvent<ReferenceDetail>).detail;
+  function reference({ refId, thumb, x, y }: ReferenceDetail) {
+    if (sending) return;
     const el = dropTarget(host, x, y);
-    draft.push({ kind: "ref", ref: { refId, thumb, target: targetFor(el) } });
+    addDraft({ kind: "ref", ref: { refId, thumb, target: targetFor(el) } });
     showStatus(`Reference pinned to ${labelFor(el)}. Add ink if you like, then squeeze to send.`);
     wake();
   }
@@ -212,13 +223,14 @@ function mount() {
       const view = await call<JobView>({
         type: "send",
         captureId,
+        clientId: draftId,
         url: location.href,
         viewport: { width: window.innerWidth, height: window.innerHeight },
         target,
         references: refs.map(({ refId, target }) => ({ refId, target })),
       });
       const regions = [...(target ? [target] : []), ...refs.map((ref) => ref.target)];
-      jobs.push({ id: view.id, regions, strokes, view, finishedAt: null });
+      jobs.push({ id: view.id, path: location.pathname, regions, strokes, view, finishedAt: null });
       saveJobs(jobs);
       removeDraftItems(items);
       status.hidden = true;
@@ -237,10 +249,15 @@ function mount() {
   }
 
   async function poll() {
+    if (polling) return;
+    polling = true;
     const open = jobs.filter((job) => job.finishedAt === null);
-    const views = await call<(JobView | null)[]>({ type: "status", ids: open.map((job) => job.id) }).catch(() => null);
+    const views = await call<(JobView | null)[]>({ type: "status", ids: open.map((job) => job.id) })
+      .catch(() => null)
+      .finally(() => (polling = false));
     views?.forEach((view, i) => {
       const job = open[i];
+      if (job.finishedAt !== null) return;
       if (!view) job.finishedAt = 0;
       else {
         job.view = view;
@@ -253,7 +270,7 @@ function mount() {
   }
 
   const jobNodes = new Map<string, { group: SVGGElement; ghost: SVGGElement; pill: HTMLDivElement }>();
-  const refNodes = new Map<PinnedRef, { rect: SVGRectElement; pin: HTMLDivElement }>();
+  const refNodes = new Map<PinnedRef, { rect: SVGRectElement; label: SVGTextElement; pin: HTMLDivElement }>();
   let frame = 0;
 
   function wake() {
@@ -269,18 +286,20 @@ function mount() {
       return now - job.finishedAt < linger;
     });
 
+    const here = jobs.filter((job) => job.path === location.pathname);
     for (const [id, nodes] of jobNodes) {
-      if (jobs.some((job) => job.id === id)) continue;
+      if (here.some((job) => job.id === id)) continue;
       nodes.group.remove();
       nodes.pill.remove();
       jobNodes.delete(id);
     }
-    for (const job of jobs) paintJob(job);
+    for (const job of here) paintJob(job);
 
     const refs = draftRefs();
     for (const [ref, nodes] of refNodes) {
       if (refs.includes(ref)) continue;
       nodes.rect.remove();
+      nodes.label.remove();
       nodes.pin.remove();
       refNodes.delete(ref);
     }
@@ -322,20 +341,23 @@ function mount() {
     let nodes = refNodes.get(ref);
     if (!nodes) {
       const rect = document.createElementNS(SVG_NS, "rect");
-      refsSvg.append(rect);
+      const label = document.createElementNS(SVG_NS, "text");
+      label.setAttribute("class", "ref-label");
+      refsSvg.append(rect, label);
       const pin = document.createElement("div");
       pin.className = "pin";
       const img = document.createElement("img");
       img.src = ref.thumb;
-      const label = document.createElement("span");
-      label.textContent = `REF ${index + 1}`;
-      pin.append(img, label);
+      pin.append(img);
       pins.append(pin);
-      nodes = { rect, pin };
+      nodes = { rect, label, pin };
       refNodes.set(ref, nodes);
     }
     const box = locate(ref.target);
     placeRect(nodes.rect, box, "region ref");
+    nodes.label.textContent = `REF ${index + 1}`;
+    nodes.label.setAttribute("x", String(box.x - 4));
+    nodes.label.setAttribute("y", String(Math.max(box.y - 12, 16)));
     nodes.pin.style.left = `${clamp(box.x + box.width - 136, 8, window.innerWidth - 136)}px`;
     nodes.pin.style.top = `${clamp(box.y + 8, 8, window.innerHeight - 100)}px`;
   }
@@ -349,13 +371,19 @@ function mount() {
   window.addEventListener("touchstart", blockStylusScroll, capture);
   window.addEventListener("touchmove", blockStylusScroll, capture);
   window.addEventListener("scroll", syncScroll, { passive: true });
-  window.addEventListener("pencil:send", () => void send());
-  window.addEventListener("pencil:undo", undo);
-  window.addEventListener("pencil:reference", onReference);
+  window.__pencil = { send: () => void send(), undo, reference };
 
   syncScroll();
   wake();
   void poll();
+}
+
+function newId() {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const hex = [...b].map((n) => n.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function nextPaint() {
@@ -366,14 +394,14 @@ function loadJobs(): TrackedJob[] {
   try {
     const saved = JSON.parse(localStorage.getItem(JOBS_KEY) ?? "[]") as SavedJob[];
     if (!Array.isArray(saved)) return [];
-    return saved.map((job) => ({ ...job, view: { id: job.id, state: "waiting", text: "Checking…" }, finishedAt: null }));
+    return saved.map((job) => ({ ...job, path: job.path ?? "/", view: { id: job.id, state: "waiting", text: "Checking…" }, finishedAt: null }));
   } catch {
     return [];
   }
 }
 
 function saveJobs(jobs: TrackedJob[]) {
-  const saved: SavedJob[] = jobs.map(({ id, regions, strokes }) => ({ id, regions, strokes }));
+  const saved: SavedJob[] = jobs.map(({ id, path, regions, strokes }) => ({ id, path, regions, strokes }));
   try {
     localStorage.setItem(JOBS_KEY, JSON.stringify(saved));
   } catch {}

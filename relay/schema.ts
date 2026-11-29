@@ -17,6 +17,7 @@ export const Reference = z.object({
 });
 
 export const AnnotationInput = z.object({
+  clientId: z.uuid(),
   url: z.string(),
   viewport: z.object({ width: z.number(), height: z.number() }),
   imagePng: z.string().startsWith("data:image/png;base64,"),

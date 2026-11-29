@@ -9,6 +9,11 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
     private var web: WKWebView!
     private let pane = ReferencePane()
     private let divider = UIView()
+    private let handle = UIVisualEffectView(effect: {
+        let effect = UIGlassEffect(style: .regular)
+        effect.isInteractive = true
+        return effect
+    }())
     private var paneWidth: CGFloat = 0
     private var dragStartWidth: CGFloat = 0
 
@@ -32,11 +37,12 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         view.backgroundColor = .black
 
         let config = WKWebViewConfiguration()
-        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "pencil")
+        config.userContentController.addScriptMessageHandler(WeakBridge(self), contentWorld: Self.world, name: "pencil")
         config.userContentController.addUserScript(WKUserScript(
             source: Self.overlayScript,
             injectionTime: .atDocumentEnd,
-            forMainFrameOnly: true
+            forMainFrameOnly: true,
+            in: Self.world
         ))
         web = WKWebView(frame: .zero, configuration: config)
         web.allowsLinkPreview = false
@@ -51,11 +57,8 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         pane.onSnip = { [weak self] snip in self?.showChip(for: snip) }
         view.addSubview(pane)
 
-        divider.backgroundColor = UIColor(white: 0.12, alpha: 1)
-        let handle = UIView(frame: CGRect(x: 4, y: 0, width: 6, height: 64))
-        handle.backgroundColor = UIColor(white: 0.55, alpha: 1)
-        handle.layer.cornerRadius = 3
-        handle.autoresizingMask = [.flexibleTopMargin, .flexibleBottomMargin]
+        handle.cornerConfiguration = .capsule()
+        handle.isUserInteractionEnabled = false
         divider.addSubview(handle)
         divider.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragDivider(_:))))
         view.addSubview(divider)
@@ -72,11 +75,16 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let bounds = view.bounds
-        let dividerWidth: CGFloat = paneWidth > 0 ? 14 : 0
-        web.frame = CGRect(x: 0, y: 0, width: bounds.width - paneWidth - dividerWidth, height: bounds.height)
-        divider.frame = CGRect(x: web.frame.maxX, y: 0, width: dividerWidth, height: bounds.height)
-        divider.subviews.first?.center = CGPoint(x: dividerWidth / 2, y: bounds.midY)
-        pane.frame = CGRect(x: bounds.width - paneWidth, y: 0, width: paneWidth, height: bounds.height)
+        paneWidth = min(paneWidth, bounds.width * 0.7)
+        let open = paneWidth > 0
+        let gap: CGFloat = open ? 24 : 0
+        let inset: CGFloat = open ? 10 : 0
+        web.frame = CGRect(x: 0, y: 0, width: bounds.width - paneWidth - gap, height: bounds.height)
+        divider.frame = CGRect(x: web.frame.maxX, y: 0, width: gap, height: bounds.height)
+        handle.bounds = CGRect(x: 0, y: 0, width: 8, height: 72)
+        handle.center = CGPoint(x: gap / 2, y: bounds.midY)
+        handle.alpha = open ? 1 : 0
+        pane.frame = CGRect(x: bounds.width - paneWidth, y: inset, width: max(paneWidth - inset, 0), height: bounds.height - inset * 2)
     }
 
     // MARK: Loading the dev app
@@ -124,7 +132,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
 
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
         guard squeeze.phase == .ended else { return }
-        dispatch("pencil:send")
+        callOverlay("window.__pencil?.send()")
         if let location = squeeze.hoverPose?.location {
             if feedback == nil { feedback = UICanvasFeedbackGenerator(view: view) }
             feedback?.pathCompleted(at: location)
@@ -132,17 +140,11 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
     }
 
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-        dispatch("pencil:undo")
+        callOverlay("window.__pencil?.undo()")
     }
 
-    private func dispatch(_ event: String, detail: [String: Any] = [:]) {
-        web.callAsyncJavaScript(
-            "window.dispatchEvent(new CustomEvent(name, { detail }))",
-            arguments: ["name": event, "detail": detail],
-            in: nil,
-            in: .page,
-            completionHandler: nil
-        )
+    private func callOverlay(_ script: String, arguments: [String: Any] = [:]) {
+        web.callAsyncJavaScript(script, arguments: arguments, in: nil, in: Self.world, completionHandler: nil)
     }
 
     // MARK: Reference pane
@@ -169,6 +171,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         case .ended, .cancelled:
             let open = pull > 120 || gesture.velocity(in: view).x < -600
             setPane(width: open ? view.bounds.width * 0.45 : 0, animated: true)
+            if open { pane.activate() }
         default:
             break
         }
@@ -194,14 +197,21 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         snips[snip.id] = snip
         let size = snip.thumbnail.size
         let width = min(220, max(120, size.width))
-        let chip = UIImageView(image: snip.thumbnail)
-        chip.frame = CGRect(x: 0, y: 0, width: width, height: width * size.height / max(size.width, 1))
+        let imageHeight = width * size.height / max(size.width, 1)
+        let chip = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+        chip.frame = CGRect(x: 0, y: 0, width: width + 12, height: imageHeight + 12)
         chip.center = view.convert(CGPoint(x: snip.frameInPane.midX, y: snip.frameInPane.midY), from: pane)
-        chip.contentMode = .scaleAspectFill
-        chip.clipsToBounds = true
-        chip.layer.cornerRadius = 12
-        chip.layer.borderWidth = 3
-        chip.layer.borderColor = UIColor.systemPurple.cgColor
+        chip.cornerConfiguration = .uniformCorners(radius: 20)
+        let image = UIImageView(image: snip.thumbnail)
+        image.frame = CGRect(x: 6, y: 6, width: width, height: imageHeight)
+        image.contentMode = .scaleAspectFill
+        image.clipsToBounds = true
+        image.cornerConfiguration = .uniformCorners(radius: 14)
+        chip.contentView.addSubview(image)
+        chip.layer.shadowColor = UIColor.black.cgColor
+        chip.layer.shadowOpacity = 0.3
+        chip.layer.shadowRadius = 16
+        chip.layer.shadowOffset = CGSize(width: 0, height: 8)
         chip.isUserInteractionEnabled = true
         chip.accessibilityIdentifier = snip.id
         chip.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragChip(_:))))
@@ -238,18 +248,18 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         let zoom = web.scrollView.zoomScale
         let thumb = snip.thumbnail.preparingThumbnail(of: CGSize(width: 256, height: 256 * snip.thumbnail.size.height / max(snip.thumbnail.size.width, 1)))
         let jpeg = (thumb ?? snip.thumbnail).jpegData(compressionQuality: 0.7) ?? Data()
-        dispatch("pencil:reference", detail: [
+        callOverlay("window.__pencil?.reference(detail)", arguments: ["detail": [
             "refId": snip.id,
             "thumb": "data:image/jpeg;base64,\(jpeg.base64EncodedString())",
             "x": point.x / zoom,
             "y": point.y / zoom,
-        ])
+        ] as [String: Any]])
     }
 
     // MARK: Bridge from the overlay
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
-        guard let body = message.body as? String,
+        guard message.frameInfo.isMainFrame, let body = message.body as? String,
               let json = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
               let type = json["type"] as? String
         else { return replyHandler(nil, "Malformed message") }
@@ -295,6 +305,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
             ]
         }
         let upload: [String: Any] = [
+            "clientId": json["clientId"] ?? "",
             "url": json["url"] ?? "",
             "viewport": json["viewport"] ?? [:],
             "imagePng": "data:image/png;base64,\(png.base64EncodedString())",
@@ -318,10 +329,25 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         return views
     }
 
+    private static let world = WKContentWorld.world(name: "pencil")
+
     private static let overlayScript: String = {
         guard let url = Bundle.main.url(forResource: "overlay", withExtension: "js"),
               let source = try? String(contentsOf: url, encoding: .utf8)
         else { fatalError("overlay.js is missing from the app bundle; build with ios/install.sh") }
         return source
     }()
+}
+
+private final class WeakBridge: NSObject, WKScriptMessageHandlerWithReply {
+    private weak var target: (any WKScriptMessageHandlerWithReply)?
+
+    init(_ target: any WKScriptMessageHandlerWithReply) {
+        self.target = target
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        guard let target else { return replyHandler(nil, "The app is gone") }
+        target.userContentController(userContentController, didReceive: message, replyHandler: replyHandler)
+    }
 }

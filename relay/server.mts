@@ -17,6 +17,8 @@ const { values: args } = parseArgs({
   },
 });
 
+const MAX_BODY_BYTES = 40 * 1024 * 1024;
+
 const lanIp = Object.values(networkInterfaces())
   .flat()
   .find((net) => net?.family === "IPv4" && !net.internal)?.address ?? "127.0.0.1";
@@ -49,14 +51,22 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (req.method === "GET" && resource === "config") return send(res, 200, { appUrl, project: path.basename(root) });
 
   if (req.method === "POST" && resource === "annotations" && !id) {
-    const parsed = AnnotationInput.safeParse(JSON.parse(await body(req)));
+    const raw = await body(req);
+    if (raw === null) {
+      res.once("finish", () => req.socket.destroy());
+      return send(res, 413, { error: `body over ${MAX_BODY_BYTES} bytes` });
+    }
+    const json = parseJson(raw);
+    if (json === undefined) return send(res, 400, { error: "invalid JSON" });
+    const parsed = AnnotationInput.safeParse(json);
     if (!parsed.success) return send(res, 400, { error: parsed.error.issues });
-    const { url: pageUrl, viewport, imagePng, target, references } = parsed.data;
+    const { clientId, url: pageUrl, viewport, imagePng, target, references } = parsed.data;
     const png = Buffer.from(imagePng.slice("data:image/png;base64,".length), "base64");
-    const added = await store.add({ url: pageUrl, viewport, target, createdAt: new Date().toISOString() }, png, references);
+    const added = await store.add(clientId, { url: pageUrl, viewport, target, createdAt: new Date().toISOString() }, png, references);
+    if (!added.isNew) return send(res, 200, await view(added.id));
     console.log(`annotation ${added.id}${target ? ` on ${target.label}` : ""}, ${references.length} reference(s)`);
     if (t3) await sendToT3(added.id, added.meta);
-    return send(res, 200, await view(added.id));
+    return send(res, 200, { id: added.id, state: "waiting", text: "Sent." } satisfies JobView);
   }
 
   if (req.method === "GET" && resource === "annotations" && id) {
@@ -79,7 +89,7 @@ async function view(id: string): Promise<JobView | null> {
       return { id, state: "waiting", text: "Waiting for an agent to pick it up." };
     case "claimed": {
       if (!t3) return { id, state: "working", text: "The agent is on it." };
-      const progress = await t3.progress(id).catch(() => ({ state: "working" as const, text: "The agent is on it." }));
+      const progress = await t3.progress(id, await store.run(id)).catch(() => ({ state: "working" as const, text: "The agent is on it." }));
       return { id, ...progress };
     }
   }
@@ -92,7 +102,7 @@ async function sendToT3(id: string, meta: Meta) {
 Find the code in ${root} that renders what I marked and make the change. The dev server hot-reloads, so don't restart it. The iPad shows your latest chat message as live progress next to my note, so keep messages short while you work.
 
 When done, write one short sentence summarizing the change to ${store.replyPath(id)}. The iPad shows it.`;
-  void t3.send(message).catch((err: unknown) => {
+  void t3.send(message).then((runId) => (runId ? store.setRun(id, runId) : undefined)).catch((err: unknown) => {
     const detail = err instanceof Error && "stderr" in err ? String(err.stderr).trim() : String(err);
     return store.fail(id, `Could not reach T3 Code: ${detail}`);
   });
@@ -114,10 +124,23 @@ async function relayToken() {
   return fresh;
 }
 
-async function body(req: IncomingMessage) {
+async function body(req: IncomingMessage): Promise<string | null> {
   const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk as Buffer);
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_BODY_BYTES) return null;
+    chunks.push(chunk as Buffer);
+  }
   return Buffer.concat(chunks).toString("utf8");
+}
+
+function parseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
 }
 
 function send(res: ServerResponse, status: number, payload: unknown) {
