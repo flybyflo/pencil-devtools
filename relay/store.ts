@@ -7,7 +7,7 @@ export type JobStatus = "queued" | "claimed" | "done" | "failed";
 
 export type Job = { id: string; status: JobStatus; summary: string };
 
-export type ReferenceFile = { image: string; styles: string; sourceUrl: string; target: Target };
+export type ReferenceFile = { image: string; styles: string; sourceUrl: string; target: Target | null };
 
 export type Meta = {
   url: string;

@@ -33,7 +33,8 @@ The script bakes this Mac's Wi-Fi IP and the relay token (`~/.config/pencil-rela
 - **Draw** with the Pencil. Fingers scroll and tap as usual.
 - **Squeeze** the Pencil to send. The section under your ink gets an outline and your ink stays on it, faded, while the agent works. A label beside it shows the agent's latest message, then its summary in green when it's done. You can keep drawing and sending in the meantime.
 - **Double-tap** the Pencil to undo the last stroke or reference.
-- **Swipe in from the right edge** to open the reference browser. Type a site, then drag a rectangle over it with the Pencil. The snip pops out; drag it onto a section of your page. It's pinned there as REF 1, and the next squeeze sends it along: the agent gets the snip as its own image, plus the computed styles of what you cut out, and restyles that section to match. Drag the divider to resize or close the pane.
+- **Swipe in from the right edge** to open the reference browser. Drag a rectangle over any site with the Pencil and the snip pops out; drag it onto your page. It stays there as a floating sticker labelled REF 1 until you send: move it with a finger, pinch to resize, drag it off the screen edge to remove it, and draw arrows and notes over it with the Pencil. An arrow that starts on a sticker tells the agent which part of your page it's for. The agent gets each snip as its own image plus the computed styles of what you cut out.
+- **Library and Settings** sit next to the reference browser's address bar. The Library menu holds your favourite UI sites and adds or removes the current one. Settings edits the Library, switches to desktop websites, and lets you sign in to sites like X once; sign-ins persist.
 - **Pull down** to reload.
 
 ## Or hook up an agent over MCP

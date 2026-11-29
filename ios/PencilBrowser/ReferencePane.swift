@@ -13,12 +13,21 @@ struct Snip {
 @MainActor
 final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
     var onSnip: ((Snip) -> Void)?
+    var onShowSettings: (() -> Void)?
 
-    private let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    private let web: WKWebView = {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.applicationNameForUserAgent = "Version/26.0 Mobile/15E148 Safari/604.1"
+        return WKWebView(frame: .zero, configuration: config)
+    }()
     private let field = UITextField()
     private let back = ReferencePane.glassButton("chevron.backward")
     private let forward = ReferencePane.glassButton("chevron.forward")
-    private let reload = ReferencePane.glassButton("arrow.clockwise")
+    private let library = ReferencePane.glassButton("books.vertical")
+    private let settingsButton = ReferencePane.glassButton("gearshape")
+    private let settings = BrowserSettings.shared
+    private lazy var appliedDesktopSites = settings.desktopSites
     private let hint = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let marquee = CAShapeLayer()
     private var snipStart: CGPoint?
@@ -39,6 +48,9 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
         web.scrollView.bottomEdgeEffect.style = .soft
         web.scrollView.panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         web.translatesAutoresizingMaskIntoConstraints = false
+        let refresh = UIRefreshControl()
+        refresh.addAction(UIAction { [weak self] _ in self?.web.reload() }, for: .valueChanged)
+        web.scrollView.refreshControl = refresh
         addSubview(web)
 
         let snip = UIPanGestureRecognizer(target: self, action: #selector(snipping(_:)))
@@ -124,9 +136,13 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
 
         back.addAction(UIAction { [weak self] _ in self?.web.goBack() }, for: .primaryActionTriggered)
         forward.addAction(UIAction { [weak self] _ in self?.web.goForward() }, for: .primaryActionTriggered)
-        reload.addAction(UIAction { [weak self] _ in self?.web.reload() }, for: .primaryActionTriggered)
+        settingsButton.addAction(UIAction { [weak self] _ in self?.onShowSettings?() }, for: .primaryActionTriggered)
+        library.showsMenuAsPrimaryAction = true
+        library.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+            completion(self?.libraryMenu() ?? [])
+        }])
 
-        let row = UIStackView(arrangedSubviews: [back, forward, fieldGlass, reload])
+        let row = UIStackView(arrangedSubviews: [back, forward, fieldGlass, library, settingsButton])
         row.spacing = 10
         row.alignment = .fill
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -138,7 +154,8 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
             row.trailingAnchor.constraint(equalTo: container.contentView.trailingAnchor),
             back.widthAnchor.constraint(equalTo: back.heightAnchor),
             forward.widthAnchor.constraint(equalTo: forward.heightAnchor),
-            reload.widthAnchor.constraint(equalTo: reload.heightAnchor),
+            library.widthAnchor.constraint(equalTo: library.heightAnchor),
+            settingsButton.widthAnchor.constraint(equalTo: settingsButton.heightAnchor),
         ])
         return container
     }
@@ -180,6 +197,62 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
         forward.isHidden = compact
     }
 
+    var currentPage: (title: String, url: URL)? {
+        guard let url = web.url, url.host() != nil else { return nil }
+        let title = web.title.flatMap { $0.isEmpty ? nil : $0 } ?? url.host() ?? url.absoluteString
+        return (title, url)
+    }
+
+    func open(_ url: URL) {
+        web.load(URLRequest(url: url))
+    }
+
+    func applySettings() {
+        guard appliedDesktopSites != settings.desktopSites else { return }
+        appliedDesktopSites = settings.desktopSites
+        web.reload()
+    }
+
+    func signOutEverywhere() async {
+        let store = web.configuration.websiteDataStore
+        await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        web.reload()
+    }
+
+    private func libraryMenu() -> [UIMenuElement] {
+        let sites = settings.library.map { site in
+            UIAction(title: site.name, subtitle: site.url.host(), image: UIImage(systemName: "globe")) { [weak self] _ in
+                self?.open(site.url)
+            }
+        }
+        var manage: [UIMenuElement] = []
+        if let page = currentPage {
+            if settings.contains(page.url) {
+                manage.append(UIAction(title: "Remove from Library", image: UIImage(systemName: "minus.circle"), attributes: .destructive) { [weak self] _ in
+                    self?.settings.remove(page.url)
+                })
+            } else {
+                manage.append(UIAction(title: "Add to Library", subtitle: page.url.host(), image: UIImage(systemName: "plus.circle")) { [weak self] _ in
+                    self?.settings.add(name: page.title, url: page.url)
+                })
+            }
+        }
+        manage.append(UIAction(title: "Edit Library…", image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in
+            self?.onShowSettings?()
+        })
+        return [UIMenu(options: .displayInline, children: sites), UIMenu(options: .displayInline, children: manage)]
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        preferences: WKWebpagePreferences,
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
+    ) {
+        preferences.preferredContentMode = settings.desktopSites ? .desktop : .mobile
+        decisionHandler(.allow, preferences)
+    }
+
     private func open(_ input: String) {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -216,6 +289,7 @@ final class ReferencePane: UIView, UITextFieldDelegate, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         updateNavigation()
+        webView.scrollView.refreshControl?.endRefreshing()
         if let url = webView.url?.absoluteString { UserDefaults.standard.set(url, forKey: Self.lastURLKey) }
     }
 

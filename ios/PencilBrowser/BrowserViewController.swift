@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 import WebKit
 
@@ -56,6 +57,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         view.addSubview(web)
 
         pane.onSnip = { [weak self] snip in self?.showChip(for: snip) }
+        pane.onShowSettings = { [weak self] in self?.showSettings() }
         view.addSubview(pane)
 
         handle.cornerConfiguration = .capsule()
@@ -228,7 +230,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         guard let chip = gesture.view, let id = chip.accessibilityIdentifier else { return }
         switch gesture.state {
         case .began:
-            UIView.animate(withDuration: 0.15) { chip.transform = CGAffineTransform(scaleX: 0.75, y: 0.75) }
+            UIView.animate(withDuration: 0.15) { chip.transform = CGAffineTransform(scaleX: 1.04, y: 1.04) }
         case .changed:
             let move = gesture.translation(in: view)
             chip.center = CGPoint(x: chip.center.x + move.x, y: chip.center.y + move.y)
@@ -236,26 +238,51 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         case .ended, .cancelled:
             let drop = gesture.location(in: web)
             let onPage = gesture.state == .ended && web.bounds.contains(drop)
-            if onPage, let snip = snips[id] { pin(snip, at: drop) } else { snips[id] = nil }
-            UIView.animate(withDuration: 0.25, animations: {
-                chip.alpha = 0
-                chip.transform = CGAffineTransform(scaleX: onPage ? 0.2 : 0.6, y: onPage ? 0.2 : 0.6)
-            }, completion: { _ in chip.removeFromSuperview() })
+            if onPage, let snip = snips[id] {
+                chip.transform = .identity
+                let imageFrame = chip.convert(chip.bounds.insetBy(dx: 6, dy: 6), to: web)
+                pin(snip, frame: imageFrame)
+                UIView.animate(withDuration: 0.2, delay: 0.05, animations: { chip.alpha = 0 }, completion: { _ in chip.removeFromSuperview() })
+            } else {
+                snips[id] = nil
+                UIView.animate(withDuration: 0.25, animations: {
+                    chip.alpha = 0
+                    chip.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
+                }, completion: { _ in chip.removeFromSuperview() })
+            }
         default:
             break
         }
     }
 
-    private func pin(_ snip: Snip, at point: CGPoint) {
+    private func pin(_ snip: Snip, frame: CGRect) {
         let zoom = web.scrollView.zoomScale
-        let thumb = snip.thumbnail.preparingThumbnail(of: CGSize(width: 256, height: 256 * snip.thumbnail.size.height / max(snip.thumbnail.size.width, 1)))
-        let jpeg = (thumb ?? snip.thumbnail).jpegData(compressionQuality: 0.7) ?? Data()
+        let image = snip.thumbnail
+        let width = min(image.size.width, 1000)
+        let scaled = image.preparingThumbnail(of: CGSize(width: width, height: width * image.size.height / max(image.size.width, 1))) ?? image
+        let jpeg = scaled.jpegData(compressionQuality: 0.85) ?? Data()
         callOverlay("window.__pencil?.reference(detail)", arguments: ["detail": [
             "refId": snip.id,
-            "thumb": "data:image/jpeg;base64,\(jpeg.base64EncodedString())",
-            "x": point.x / zoom,
-            "y": point.y / zoom,
+            "image": "data:image/jpeg;base64,\(jpeg.base64EncodedString())",
+            "x": frame.minX / zoom,
+            "y": frame.minY / zoom,
+            "width": frame.width / zoom,
+            "height": frame.height / zoom,
         ] as [String: Any]])
+    }
+
+    private func showSettings() {
+        let settingsView = SettingsView(
+            settings: BrowserSettings.shared,
+            currentPage: pane.currentPage,
+            relay: relay.base.absoluteString,
+            open: { [weak self] url in self?.pane.open(url) },
+            signOutEverywhere: { [weak self] in await self?.pane.signOutEverywhere() },
+            closed: { [weak self] in self?.pane.applySettings() }
+        )
+        let host = UIHostingController(rootView: settingsView)
+        host.modalPresentationStyle = .formSheet
+        present(host, animated: true)
     }
 
     // MARK: Bridge from the overlay

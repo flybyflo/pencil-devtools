@@ -3,14 +3,14 @@ import type { JobView, Rect, Target } from "../relay/schema.ts";
 type Point = { x: number; y: number; pressure: number };
 type Stroke = Point[];
 
-type PinnedRef = { refId: string; thumb: string; target: Target };
+type Sticker = { refId: string; box: Rect; el: HTMLDivElement };
 
-type DraftItem = { kind: "stroke"; stroke: Stroke; path: SVGPathElement } | { kind: "ref"; ref: PinnedRef };
+type DraftItem = { kind: "stroke"; stroke: Stroke; path: SVGPathElement } | { kind: "ref"; sticker: Sticker };
 
 type SavedJob = { id: string; path: string; regions: Target[]; strokes: Stroke[] };
 type TrackedJob = SavedJob & { view: JobView; finishedAt: number | null };
 
-type ReferenceDetail = { refId: string; thumb: string; x: number; y: number };
+type ReferenceDetail = { refId: string; image: string; x: number; y: number; width: number; height: number };
 
 type BridgeMessage =
   | { type: "capture" }
@@ -21,7 +21,7 @@ type BridgeMessage =
       url: string;
       viewport: { width: number; height: number };
       target: Target | null;
-      references: { refId: string; target: Target }[];
+      references: { refId: string; target: Target | null }[];
     }
   | { type: "status"; ids: string[] };
 
@@ -53,7 +53,6 @@ svg { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: no
 .region.working { stroke: #0a84ff; animation: pulse 1.4s ease-in-out infinite; }
 .region.done { stroke: #30d158; fill: rgba(48, 209, 88, .12); }
 .region.failed { stroke: #ff453a; fill: rgba(255, 69, 58, .08); }
-.region.ref { stroke: #bf5af2; stroke-dasharray: 8 5; fill: rgba(191, 90, 242, .08); }
 @keyframes pulse { 50% { stroke-opacity: .35; } }
 .pins { position: fixed; inset: 0; pointer-events: none; z-index: 2147483646; }
 .capturing .jobs, .capturing .pins { visibility: hidden; }
@@ -61,9 +60,12 @@ svg { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: no
 .pill.working { background: #0a84ff; }
 .pill.done { background: #30d158; color: #000; }
 .pill.failed { background: #ff453a; }
-.pin { position: fixed; width: 128px; border-radius: 10px; overflow: hidden; border: 2px solid #bf5af2; box-shadow: 0 6px 20px rgba(0,0,0,.35); background: #1c1c1e; }
-.pin img { display: block; width: 100%; }
-.ref-label { font-size: 14px; font-weight: 800; fill: #bf5af2; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.stickers { position: fixed; left: 0; top: 0; width: 0; height: 0; z-index: 2147483645; }
+.sticker { position: absolute; border-radius: 16px; border: 3px solid #bf5af2; background: #1c1c1e; box-shadow: 0 12px 32px rgba(0,0,0,.35); touch-action: none; pointer-events: auto; transition: box-shadow .15s, transform .15s, opacity .2s; }
+.sticker img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 13px; pointer-events: none; -webkit-user-drag: none; }
+.sticker span { position: absolute; top: -13px; left: -10px; font-size: 12px; font-weight: 800; color: #fff; background: #bf5af2; border-radius: 8px; padding: 3px 7px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+.sticker.lifted { transform: scale(1.02); box-shadow: 0 20px 44px rgba(0,0,0,.45); }
+.sticker.leaving { opacity: 0; transform: scale(.8); }
 .status { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; font-size: 13px; background: #1c1c1e; color: #fff; border-radius: 10px; padding: 8px 12px; max-width: min(360px, calc(100vw - 32px)); box-shadow: 0 4px 16px rgba(0,0,0,.25); pointer-events: none; }
 .status.failed { background: #ff453a; }
 .status[hidden] { display: none; }
@@ -87,7 +89,7 @@ function mount() {
   shadow.innerHTML = `
     <style>${STYLE}</style>
     <div class="root">
-      <svg class="refs"></svg>
+      <div class="stickers"></div>
       <svg class="jobs"></svg>
       <svg><g class="layer"></g></svg>
       <div class="pins"></div>
@@ -98,7 +100,7 @@ function mount() {
   const $ = <T extends Element>(selector: string) => shadow.querySelector(selector) as T;
   const root = $<HTMLDivElement>(".root");
   const layer = $<SVGGElement>(".layer");
-  const refsSvg = $<SVGSVGElement>(".refs");
+  const stickersLayer = $<HTMLDivElement>(".stickers");
   const jobsSvg = $<SVGSVGElement>(".jobs");
   const pins = $<HTMLDivElement>(".pins");
   const status = $<HTMLDivElement>(".status");
@@ -117,7 +119,7 @@ function mount() {
     y: e.clientY + window.scrollY,
     pressure: e.pointerType === "pen" ? e.pressure : 0.5,
   });
-  const draftRefs = () => draft.flatMap((item) => (item.kind === "ref" ? [item.ref] : []));
+  const draftStickers = () => draft.flatMap((item) => (item.kind === "ref" ? [item.sticker] : []));
 
   let statusTimer = 0;
   function showStatus(text: string, kind: "info" | "failed" = "info") {
@@ -130,10 +132,11 @@ function mount() {
 
   function syncScroll() {
     layer.setAttribute("transform", `translate(${-window.scrollX} ${-window.scrollY})`);
+    stickersLayer.style.transform = `translate(${-window.scrollX}px, ${-window.scrollY}px)`;
   }
 
   function onPointerDown(e: PointerEvent) {
-    if (!e.isTrusted || isOurs(e) || drawing || sending || e.pointerType !== "pen") return;
+    if (!e.isTrusted || drawing || sending || e.pointerType !== "pen") return;
     e.preventDefault();
     e.stopPropagation();
     const path = strokePath();
@@ -181,7 +184,10 @@ function mount() {
   }
 
   function removeDraftItems(items: DraftItem[]) {
-    for (const item of items) if (item.kind === "stroke") item.path.remove();
+    for (const item of items) {
+      if (item.kind === "stroke") item.path.remove();
+      else item.sticker.el.remove();
+    }
     draft = draft.filter((item) => !items.includes(item));
     draftId = newId();
     wake();
@@ -192,12 +198,102 @@ function mount() {
     if (last && !sending) removeDraftItems([last]);
   }
 
-  function reference({ refId, thumb, x, y }: ReferenceDetail) {
+  function reference({ refId, image, x, y, width, height }: ReferenceDetail) {
     if (sending) return;
-    const el = dropTarget(host, x, y);
-    addDraft({ kind: "ref", ref: { refId, thumb, target: targetFor(el) } });
-    showStatus(`Reference pinned to ${labelFor(el)}. Add ink if you like, then squeeze to send.`);
-    wake();
+    const el = document.createElement("div");
+    el.className = "sticker";
+    const img = document.createElement("img");
+    img.src = image;
+    el.append(img, document.createElement("span"));
+    stickersLayer.append(el);
+    const sticker: Sticker = { refId, el, box: { x: x + window.scrollX, y: y + window.scrollY, width, height } };
+    placeSticker(sticker);
+    makeMovable(sticker);
+    addDraft({ kind: "ref", sticker });
+    labelStickers();
+    showStatus("Move it with a finger, pinch to resize, draw arrows with the Pencil. Drag it off the edge to remove it.");
+  }
+
+  function placeSticker({ el, box }: Sticker) {
+    el.style.left = `${box.x}px`;
+    el.style.top = `${box.y}px`;
+    el.style.width = `${box.width}px`;
+    el.style.height = `${box.height}px`;
+  }
+
+  function labelStickers() {
+    draftStickers().forEach((sticker, i) => (sticker.el.querySelector("span")!.textContent = `REF ${i + 1}`));
+  }
+
+  function makeMovable(sticker: Sticker) {
+    const touches = new Map<number, { x: number; y: number }>();
+    let start: { box: Rect; center: { x: number; y: number }; spread: number } | null = null;
+
+    const snapshot = () => {
+      const pts = [...touches.values()];
+      const center = { x: pts.reduce((a, p) => a + p.x, 0) / pts.length, y: pts.reduce((a, p) => a + p.y, 0) / pts.length };
+      const spread = pts.length > 1 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
+      start = { box: { ...sticker.box }, center, spread };
+    };
+
+    sticker.el.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "pen" || sending) return;
+      e.preventDefault();
+      e.stopPropagation();
+      sticker.el.setPointerCapture(e.pointerId);
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      sticker.el.classList.add("lifted");
+      snapshot();
+    });
+
+    sticker.el.addEventListener("pointermove", (e) => {
+      if (!touches.has(e.pointerId) || !start) return;
+      e.preventDefault();
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const pts = [...touches.values()];
+      const center = { x: pts.reduce((a, p) => a + p.x, 0) / pts.length, y: pts.reduce((a, p) => a + p.y, 0) / pts.length };
+      const spread = pts.length > 1 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
+      const scale = start.spread > 0 && spread > 0 ? clamp(spread / start.spread, 80 / start.box.width, 1200 / start.box.width) : 1;
+      const width = start.box.width * scale;
+      const height = start.box.height * scale;
+      const anchorX = (start.center.x + window.scrollX - start.box.x) * scale;
+      const anchorY = (start.center.y + window.scrollY - start.box.y) * scale;
+      sticker.box = { x: center.x + window.scrollX - anchorX, y: center.y + window.scrollY - anchorY, width, height };
+      placeSticker(sticker);
+    });
+
+    const release = (e: PointerEvent) => {
+      if (!touches.delete(e.pointerId)) return;
+      if (touches.size > 0) return snapshot();
+      start = null;
+      sticker.el.classList.remove("lifted");
+      const middle = sticker.box.x - window.scrollX + sticker.box.width / 2;
+      if (middle < 0 || middle > window.innerWidth) dismiss(sticker);
+    };
+    sticker.el.addEventListener("pointerup", release);
+    sticker.el.addEventListener("pointercancel", release);
+  }
+
+  function dismiss(sticker: Sticker) {
+    const item = draft.find((i) => i.kind === "ref" && i.sticker === sticker);
+    sticker.el.classList.add("leaving");
+    window.setTimeout(() => {
+      if (item) removeDraftItems([item]);
+      labelStickers();
+    }, 200);
+  }
+
+  function stickerTarget(sticker: Sticker, strokes: Stroke[]): Target | null {
+    const inside = (p: Point) =>
+      p.x >= sticker.box.x && p.x <= sticker.box.x + sticker.box.width && p.y >= sticker.box.y && p.y <= sticker.box.y + sticker.box.height;
+    const arrow = strokes.find((stroke) => inside(stroke[0]) && !inside(stroke[stroke.length - 1]));
+    if (!arrow) return null;
+    const tip = arrow[arrow.length - 1];
+    const previous = sticker.el.style.visibility;
+    sticker.el.style.visibility = "hidden";
+    const el = dropTarget(host, tip.x - window.scrollX, tip.y - window.scrollY);
+    sticker.el.style.visibility = previous;
+    return targetFor(el);
   }
 
   async function send() {
@@ -215,8 +311,12 @@ function mount() {
     sending = true;
     try {
       const strokes = items.flatMap((item) => (item.kind === "stroke" ? [item.stroke] : []));
-      const refs = items.flatMap((item) => (item.kind === "ref" ? [item.ref] : []));
-      const target = strokes.length > 0 ? inkTarget(host, strokes) : null;
+      const stickers = items.flatMap((item) => (item.kind === "ref" ? [item.sticker] : []));
+      const references = stickers.map((sticker) => ({ refId: sticker.refId, target: stickerTarget(sticker, strokes) }));
+      const onSticker = (p: Point) =>
+        stickers.some((s) => p.x >= s.box.x && p.x <= s.box.x + s.box.width && p.y >= s.box.y && p.y <= s.box.y + s.box.height);
+      const notes = strokes.filter((stroke) => !onSticker(stroke[0]));
+      const target = notes.length > 0 ? inkTarget(host, notes) : null;
 
       root.classList.add("capturing");
       await nextPaint();
@@ -232,9 +332,9 @@ function mount() {
         url: location.href,
         viewport: { width: window.innerWidth, height: window.innerHeight },
         target,
-        references: refs.map(({ refId, target }) => ({ refId, target })),
+        references,
       });
-      const regions = [...(target ? [target] : []), ...refs.map((ref) => ref.target)];
+      const regions = [target, ...references.map((ref) => ref.target)].filter((t): t is Target => t !== null);
       jobs.push({ id: view.id, path: location.pathname, regions, strokes, view, finishedAt: null });
       saveJobs(jobs);
       removeDraftItems(items);
@@ -275,7 +375,6 @@ function mount() {
   }
 
   const jobNodes = new Map<string, { group: SVGGElement; ghost: SVGGElement; pill: HTMLDivElement }>();
-  const refNodes = new Map<PinnedRef, { rect: SVGRectElement; label: SVGTextElement; pin: HTMLDivElement }>();
   let frame = 0;
 
   function wake() {
@@ -300,17 +399,7 @@ function mount() {
     }
     for (const job of here) paintJob(job);
 
-    const refs = draftRefs();
-    for (const [ref, nodes] of refNodes) {
-      if (refs.includes(ref)) continue;
-      nodes.rect.remove();
-      nodes.label.remove();
-      nodes.pin.remove();
-      refNodes.delete(ref);
-    }
-    refs.forEach((ref, i) => paintRef(ref, i));
-
-    if (jobs.length > 0 || refs.length > 0) frame = requestAnimationFrame(paint);
+    if (jobs.length > 0) frame = requestAnimationFrame(paint);
   }
 
   function paintJob(job: TrackedJob) {
@@ -340,31 +429,6 @@ function mount() {
     nodes.pill.className = `pill ${state}`;
     nodes.pill.textContent = state === "done" ? `✓ ${text}` : text;
     placeAbove(nodes.pill, rects[0] ?? { x: 16, y: 56, width: 0, height: 0 });
-  }
-
-  function paintRef(ref: PinnedRef, index: number) {
-    let nodes = refNodes.get(ref);
-    if (!nodes) {
-      const rect = document.createElementNS(SVG_NS, "rect");
-      const label = document.createElementNS(SVG_NS, "text");
-      label.setAttribute("class", "ref-label");
-      refsSvg.append(rect, label);
-      const pin = document.createElement("div");
-      pin.className = "pin";
-      const img = document.createElement("img");
-      img.src = ref.thumb;
-      pin.append(img);
-      pins.append(pin);
-      nodes = { rect, label, pin };
-      refNodes.set(ref, nodes);
-    }
-    const box = locate(ref.target);
-    placeRect(nodes.rect, box, "region ref");
-    nodes.label.textContent = `REF ${index + 1}`;
-    nodes.label.setAttribute("x", String(box.x - 4));
-    nodes.label.setAttribute("y", String(Math.max(box.y - 12, 16)));
-    nodes.pin.style.left = `${clamp(box.x + box.width - 136, 8, window.innerWidth - 136)}px`;
-    nodes.pin.style.top = `${clamp(box.y + 8, 8, window.innerHeight - 100)}px`;
   }
 
   const capture = { capture: true, passive: false } as const;
