@@ -26,7 +26,7 @@ Open that URL in Safari on the iPad (same Wi-Fi). Tap **✎ Annotate**.
 Install it with the iPad plugged in or paired over Wi-Fi in Xcode:
 
 ```sh
-pnpm ios:install       # needs Xcode and xcodegen; set PENCIL_DEVICE if the iPad isn't named "iPad"
+pnpm ios:install       # needs Xcode and xcodegen; picks the first paired iPad, or set PENCIL_DEVICE
 ```
 
 The script bakes this Mac's current Wi-Fi IP into the app, so run it again if the IP changes.
