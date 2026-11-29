@@ -392,11 +392,13 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         var ids: [String] = []
         var failure: Error?
         let base = scrollView.minimumZoomScale
+        let zoomed = abs(scrollView.zoomScale - base) > 0.01
         scrollView.setZoomScale(base, animated: false)
+        if zoomed { try? await Task.sleep(for: .milliseconds(350)) }
         for area in areas {
             let maxY = max(0, scrollView.contentSize.height - scrollView.bounds.height)
             scrollView.setContentOffset(CGPoint(x: 0, y: min(area.minY * base, maxY)), animated: false)
-            try? await Task.sleep(for: .milliseconds(120))
+            try? await Task.sleep(for: .milliseconds(300))
             do {
                 ids.append(try await snapshot())
             } catch {

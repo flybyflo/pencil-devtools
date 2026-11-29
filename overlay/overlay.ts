@@ -381,7 +381,7 @@ function mount() {
       const shots: { captureId: string; scrollY: number; target: Target | null }[] = [];
       const stickerTargets = new Map<Sticker, Target | null>();
       const visible = visibleArea();
-      const allVisible = items.every((item) => contains(visible, boxOf(item)));
+      const allVisible = items.every((item) => mostlyInside(visible, boxOf(item)));
       const groups = allVisible ? [items] : groupByScreen(items);
       const areas = allVisible ? [visible] : groups.map((group) => captureArea(boundsOfItems(group)));
       root.classList.add("capturing");
@@ -648,11 +648,12 @@ function visibleArea(): Rect {
   return { x: vv.pageLeft, y: vv.pageTop, width: vv.width, height: vv.height };
 }
 
-const contains = (outer: Rect, inner: Rect) =>
-  inner.x >= outer.x &&
-  inner.y >= outer.y &&
-  inner.x + inner.width <= outer.x + outer.width &&
-  inner.y + inner.height <= outer.y + outer.height;
+function mostlyInside(outer: Rect, inner: Rect) {
+  const w = Math.min(outer.x + outer.width, inner.x + inner.width) - Math.max(outer.x, inner.x);
+  const h = Math.min(outer.y + outer.height, inner.y + inner.height) - Math.max(outer.y, inner.y);
+  if (w <= 0 || h <= 0) return false;
+  return (w * h) / Math.max(1, inner.width * inner.height) >= 0.85;
+}
 
 function captureArea(box: Rect): Rect {
   const width = document.documentElement.clientWidth;
