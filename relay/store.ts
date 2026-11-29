@@ -23,6 +23,7 @@ export function annotationStore(root: string) {
   const dir = path.join(root, ".annotations");
   const file = (id: string, ext: Ext) => path.join(dir, `${id}.${ext}`);
   const exists = (p: string) => readFile(p).then(() => true, () => false);
+  const creating = new Map<string, Promise<{ id: string; meta: Meta; isNew: boolean }>>();
 
   return {
     dir,
@@ -31,7 +32,20 @@ export function annotationStore(root: string) {
 
     claim: (id: string) => writeFile(file(id, "claimed"), new Date().toISOString(), { flag: "wx" }).then(() => true, () => false),
 
-    async add(
+    add(
+      clientId: string,
+      meta: Omit<Meta, "references">,
+      png: Buffer,
+      references: Reference[],
+    ): Promise<{ id: string; meta: Meta; isNew: boolean }> {
+      const inFlight = creating.get(clientId);
+      if (inFlight) return inFlight.then((added) => ({ ...added, isNew: false }));
+      const created = this.create(clientId, meta, png, references).finally(() => creating.delete(clientId));
+      creating.set(clientId, created);
+      return created;
+    },
+
+    async create(
       clientId: string,
       meta: Omit<Meta, "references">,
       png: Buffer,
@@ -41,7 +55,8 @@ export function annotationStore(root: string) {
       const id = `${meta.createdAt.replaceAll(":", "-").replace(".", "-")}-${randomBytes(2).toString("hex")}`;
       const seen = path.join(dir, `${clientId}.client`);
       const existing = await readFile(seen, "utf8").then((s) => s.trim(), () => null);
-      if (existing && (await this.job(existing))) return { id: existing, meta: await this.meta(existing), isNew: false };
+      const saved = existing ? await this.meta(existing).catch(() => null) : null;
+      if (existing && saved) return { id: existing, meta: saved, isNew: false };
       const refs = await Promise.all(
         references.map(async (ref, i) => {
           const base = path.join(dir, `${id}.ref-${i + 1}`);
