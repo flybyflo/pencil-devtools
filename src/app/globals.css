@@ -34,7 +34,7 @@ main {
   border-right: var(--dash);
 }
 
-.plane-route { position: absolute; top: 0; left: 0; width: 100%; height: 760px; overflow: visible; pointer-events: none; z-index: 5; }
+.plane-route { position: absolute; top: 0; left: 0; width: 100%; height: 760px; overflow: visible; pointer-events: none; z-index: 5; will-change: transform; }
 .plane-route .aircraft { fill: var(--cream); stroke: var(--cobalt-deep); stroke-width: 1.2; stroke-linejoin: round; }
 .plane-route .cockpit { fill: var(--cobalt-deep); }
 @media (prefers-reduced-motion: reduce) {
@@ -103,6 +103,62 @@ h1 {
   font-weight: 400;
   letter-spacing: -0.01em;
   color: var(--cream);
+  animation: fly-in 1.1s cubic-bezier(0.2, 0.8, 0.2, 1) 0.2s both, fly-glide 6s ease-in-out 1.4s infinite;
+}
+@keyframes fly-in {
+  from { clip-path: inset(-30% 100% -30% 0); transform: translateX(-0.2em); opacity: 0.3; }
+  to { clip-path: inset(-30% -20% -30% 0); transform: none; opacity: 1; }
+}
+@keyframes fly-glide {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  50% { transform: translate(0.03em, -0.07em) rotate(-2deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .brand { animation: none; }
+}
+.hero h1 { position: relative; z-index: 1; }
+.hero-swirl {
+  display: block;
+  will-change: transform;
+  width: calc(100% + 80px);
+  height: clamp(170px, 24vw, 260px);
+  margin: 40px -40px -56px;
+}
+.swirl-ring {
+  fill: none;
+  stroke: #1c4fd8;
+  stroke-linecap: round;
+  opacity: 0.78;
+}
+.swirl-ring-reverse { stroke: #2a5fe0; }
+.swirl-figure { fill: #0b1a4a; }
+
+.hero-sky {
+  position: absolute;
+  will-change: transform;
+  top: 20px;
+  right: 40px;
+  width: min(46%, 470px);
+  height: 230px;
+  pointer-events: none;
+}
+.sky-ring { fill: none; stroke: rgba(243, 233, 210, 0.35); stroke-width: 1; stroke-dasharray: 2 5; }
+.sky-trail {
+  fill: none;
+  stroke: rgba(243, 233, 210, 0.75);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-dasharray: 1 9;
+  animation: sky-trail 4s linear infinite;
+}
+.sky-plane { fill: #f3e9d2; stroke: #15309a; stroke-width: 1; stroke-linejoin: round; }
+.sky-birds path { fill: none; stroke: rgba(243, 233, 210, 0.8); stroke-width: 1.4; stroke-linecap: round; }
+@keyframes sky-trail { to { stroke-dashoffset: -40; } }
+@media (prefers-reduced-motion: reduce) {
+  .sky-trail { animation: none; }
+}
+@media (max-width: 760px) {
+  .hero-sky { display: none; }
 }
 .hero-sub { display: block; margin-top: 0.25em; font-size: 0.55em; letter-spacing: -0.015em; color: var(--sky); }
 
@@ -121,6 +177,36 @@ h1 {
 }
 .pricing-plan:last-child { border-right: 0; }
 .pricing-plan h2 { margin: 0; font-size: 14px; font-weight: 400; color: var(--muted); }
+.metric {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  border-radius: 16px;
+  color: #f4f4f6;
+  background: rgba(8, 11, 26, 0.82);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 14px 34px rgba(6, 12, 50, 0.35);
+}
+.metric-head { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; color: rgba(255, 255, 255, 0.78); }
+.metric-head > span:last-child { color: rgba(255, 255, 255, 0.45); }
+.metric-dot { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; vertical-align: 1px; }
+.metric-body { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 18px; }
+.metric-value { font-size: 28px; letter-spacing: -0.02em; line-height: 1; }
+.metric-value small { margin-left: 3px; font-size: 12px; letter-spacing: 0; color: rgba(255, 255, 255, 0.6); }
+.metric-delta {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  letter-spacing: 0;
+  vertical-align: 4px;
+  color: #4ade80;
+  background: rgba(74, 222, 128, 0.14);
+}
+.metric-note { margin-top: 6px; font-size: 11px; color: rgba(255, 255, 255, 0.5); }
+.metric-chart { flex: 1 1 140px; max-width: 220px; height: 60px; overflow: visible; }
+.metric-guide { stroke: rgba(255, 255, 255, 0.18); stroke-width: 1; stroke-dasharray: 2 3; }
+.metric-tick { font-size: 7px; fill: rgba(255, 255, 255, 0.4); text-anchor: middle; }
 .plan-blurb { margin: 6px 0 0; font-size: 14px; color: var(--muted); }
 .price { font-size: 48px; font-weight: 400; letter-spacing: -0.03em; margin: 10px 0 0; }
 .price small { font-size: 16px; color: var(--muted); letter-spacing: 0; margin-left: 4px; }
@@ -178,7 +264,7 @@ h1 {
   margin: 0;
   padding: 0 0 22px 48px;
   line-height: 1.6;
-  color: var(--muted);
+  color: rgba(243, 233, 210, 0.9);
   animation: faq-in 0.3s ease both;
 }
 @keyframes faq-in {
@@ -189,7 +275,7 @@ h1 {
   margin: 0 -40px;
   padding: 48px 40px 0;
   display: grid;
-  grid-template-columns: 2fr repeat(3, 1fr);
+  grid-template-columns: 2fr repeat(2, 1fr);
   gap: 32px;
 }
 .footer-brand p { margin: 12px 0 0; color: var(--muted); font-size: 14px; }
@@ -216,6 +302,7 @@ h1 {
 }
 @media (max-width: 640px) {
   main { padding: 24px 20px 0; }
+  .hero-swirl { width: calc(100% + 40px); margin: 32px -20px -56px; }
   .topbar, .hero, .pricing, .faq, .site-footer { margin-left: -20px; margin-right: -20px; padding-left: 20px; padding-right: 20px; }
   .pricing-plan { padding: 32px 0; border-right: 0; border-bottom: var(--dash); }
   .pricing-plan:last-child { border-bottom: 0; }
