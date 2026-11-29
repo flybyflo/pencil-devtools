@@ -18,7 +18,7 @@ Mark up any web app you're developing with Apple Pencil on an iPad, and have a c
    ```
 
    `--app` defaults to `http://localhost:3000`, rewritten to this Mac's Wi-Fi IP for the iPad. Inside a T3 thread, `echo $T3CODE_THREAD_ID` prints the thread id. Without `--thread`, annotations wait for an MCP client instead (see below).
-3. Open the Pencil app on the iPad. Pull down to reload after switching projects.
+3. Open the Pencil app on the iPad. It finds every Mac running the relay on the same Wi-Fi (Bonjour). The first time, it offers to pair: tap Pair, then Allow in the dialog on the Mac. The iPad keeps each Mac's token in its keychain and reconnects to the last one it used, so the same app works with several Macs and on any network. Pull down to reload after switching projects.
 
 Install or update the app with the iPad plugged in or paired in Xcode:
 
@@ -26,7 +26,9 @@ Install or update the app with the iPad plugged in or paired in Xcode:
 pnpm ios:install       # needs Xcode and xcodegen; picks the first paired iPad, or set PENCIL_DEVICE
 ```
 
-It signs with the Team ID from your Apple Development certificate (or set `PENCIL_TEAM`). The script bakes this Mac's Wi-Fi IP and the relay token (`~/.config/pencil-relay/token`) into the app. Run it again if the IP changes.
+It signs with the Team ID from your Apple Development certificate (or set `PENCIL_TEAM`). Nothing machine-specific is built into the app. Each Mac's relay keeps its own token and id in `~/.config/pencil-relay/`.
+
+Pairing needs the iPad and the Mac on the same network without client isolation. Guest and corporate Wi-Fi often block devices from reaching each other; a personal hotspot works in that case.
 
 ## On the iPad
 

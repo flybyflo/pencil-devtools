@@ -15,7 +15,7 @@ struct PencilBrowserApp: App {
 
 struct BrowserView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> BrowserViewController {
-        BrowserViewController(relay: RelayClient.fromInfoPlist())
+        BrowserViewController()
     }
 
     func updateUIViewController(_ controller: BrowserViewController, context: Context) {}

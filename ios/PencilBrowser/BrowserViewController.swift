@@ -4,7 +4,9 @@ import WebKit
 
 @MainActor
 final class BrowserViewController: UIViewController, UIPencilInteractionDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
-    private let relay: RelayClient
+    private var relay: RelayClient?
+    private let directory = RelayDirectory()
+    private var offeredPairing = false
     private var appURL: URL?
 
     private var web: WKWebView!
@@ -21,15 +23,14 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
 
     private let queuePanel = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private var queueHost: UIHostingController<QueueView>?
-    private lazy var queueModel = QueueModel(relay: relay)
+    private lazy var queueModel = QueueModel { [weak self] in self?.relay }
     private var queueReveal: CGFloat = 0
 
     private var captures: [String: Data] = [:]
     private var snips: [String: Snip] = [:]
     private var feedback: UICanvasFeedbackGenerator?
 
-    init(relay: RelayClient) {
-        self.relay = relay
+    init() {
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -88,7 +89,13 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
 
         view.addInteraction(UIPencilInteraction(delegate: self))
 
-        Task { await loadApp() }
+        directory.onChange = { [weak self] in self?.relaysChanged() }
+        directory.start()
+        showOffline("Looking for your Mac…", detail: "")
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            self?.offerPairingIfNeeded(timedOut: true)
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -110,9 +117,73 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         queuePanel.isHidden = queueReveal == 0
     }
 
+    // MARK: Finding and pairing a Mac
+
+    private func relaysChanged() {
+        if let current = directory.connectedId,
+           let found = directory.relays.first(where: { $0.id == current }),
+           let base = found.base, base != relay?.base,
+           let token = PairingStore.token(for: current) {
+            connect(found, base: base, token: token)
+            return
+        }
+        guard relay == nil else { return }
+        let paired = directory.relays.filter { $0.base != nil && directory.isPaired($0) }
+        let preferred = paired.first { $0.id == PairingStore.lastRelayId } ?? paired.first
+        if let preferred, let base = preferred.base, let token = PairingStore.token(for: preferred.id) {
+            connect(preferred, base: base, token: token)
+        } else {
+            offerPairingIfNeeded(timedOut: false)
+        }
+    }
+
+    private func connect(_ found: DiscoveredRelay, base: URL, token: String) {
+        relay = RelayClient(base: base, token: token)
+        directory.connectedId = found.id
+        PairingStore.lastRelayId = found.id
+        appURL = nil
+        Task { await loadApp() }
+    }
+
+    private func offerPairingIfNeeded(timedOut: Bool) {
+        guard relay == nil else { return }
+        let unpaired = directory.relays.filter { $0.base != nil && !directory.isPaired($0) }
+        if let first = unpaired.first {
+            showOffline("Pair with \(first.mac)", detail: "Open Settings to pair this iPad. The Mac asks you to allow it.")
+            if !offeredPairing, presentedViewController == nil {
+                offeredPairing = true
+                showSettings()
+            }
+        } else if timedOut, directory.relays.isEmpty {
+            showOffline("No Mac found", detail: "Start the relay on a Mac on this Wi-Fi.")
+        }
+    }
+
+    private func pair(_ found: DiscoveredRelay) async -> String? {
+        guard let base = found.base else { return "Still looking up that Mac's address." }
+        do {
+            let paired = try await RelayClient.pair(base: base, device: UIDevice.current.name)
+            PairingStore.save(token: paired.token, for: paired.id)
+            connect(found, base: base, token: paired.token)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    private func use(_ found: DiscoveredRelay) {
+        guard let base = found.base, let token = PairingStore.token(for: found.id) else { return }
+        connect(found, base: base, token: token)
+    }
+
     // MARK: Loading the dev app
 
     private func loadApp() async {
+        guard let relay else {
+            web.scrollView.refreshControl?.endRefreshing()
+            offerPairingIfNeeded(timedOut: true)
+            return
+        }
         do {
             let config = try await relay.config()
             if config.appUrl == appURL, web.url?.host == config.appUrl.host {
@@ -340,7 +411,9 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         let settingsView = SettingsView(
             settings: BrowserSettings.shared,
             currentPage: pane.currentPage,
-            relay: relay.base.absoluteString,
+            directory: directory,
+            pair: { [weak self] found in await self?.pair(found) },
+            use: { [weak self] found in self?.use(found) },
             open: { [weak self] url in self?.pane.open(url) },
             signOutEverywhere: { [weak self] in await self?.pane.signOutEverywhere() },
             closed: { [weak self] in self?.pane.applySettings() }
@@ -458,6 +531,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
             "shots": shots,
             "references": references,
         ]
+        guard let relay else { throw RelayError(errorDescription: "Not connected to a Mac. Pair one in Settings.") }
         let reply = try await relay.upload(try JSONSerialization.data(withJSONObject: upload))
         for placement in placements { if let refId = placement["refId"] as? String { snips[refId] = nil } }
         return try JSONSerialization.jsonObject(with: reply)
@@ -466,6 +540,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
     private func status(_ ids: [String]) async throws -> [Any] {
         var views: [Any] = []
         for id in ids {
+            guard let relay else { throw RelayError(errorDescription: "Not connected to a Mac.") }
             if let data = try await relay.status(of: id) {
                 views.append(try JSONSerialization.jsonObject(with: data))
             } else {

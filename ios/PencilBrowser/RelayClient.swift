@@ -5,6 +5,11 @@ struct RelayConfig: Decodable {
     let project: String
 }
 
+private struct PairReply: Decodable {
+    let id: String
+    let token: String
+}
+
 struct QueueItem: Decodable, Hashable, Identifiable, Sendable {
     enum State: String, Decodable, Sendable { case waiting, working, done, failed }
     let id: String
@@ -24,12 +29,21 @@ struct RelayClient: Sendable {
     let base: URL
     let token: String
 
-    static func fromInfoPlist() -> RelayClient {
-        let info = Bundle.main.infoDictionary ?? [:]
-        guard let raw = info["PencilRelay"] as? String, let base = URL(string: raw),
-              let token = info["PencilToken"] as? String, !token.isEmpty
-        else { fatalError("PencilRelay and PencilToken must be set in Info.plist; build with ios/install.sh") }
-        return RelayClient(base: base, token: token)
+    static func pair(base: URL, device: String) async throws -> (id: String, token: String) {
+        var request = URLRequest(url: base.appending(path: "pair"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 75
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["device": device])
+        let (data, response) = try await URLSession.shared.data(for: request)
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200:
+            let reply = try JSONDecoder().decode(PairReply.self, from: data)
+            return (reply.id, reply.token)
+        case 403: throw RelayError(errorDescription: "The Mac didn't allow it.")
+        case 409: throw RelayError(errorDescription: "The Mac is already showing a pairing request.")
+        default: throw RelayError(errorDescription: "Pairing failed: \(String(decoding: data, as: UTF8.self))")
+        }
     }
 
     func config() async throws -> RelayConfig {
