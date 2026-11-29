@@ -43,7 +43,7 @@ const POLL_MS = 2000;
 const STYLE = `
 :host { all: initial; }
 * { box-sizing: border-box; font-family: -apple-system, system-ui, sans-serif; }
-svg { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 2147483646; overflow: visible; }
+svg { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 2147483646; overflow: visible; will-change: transform; }
 .stroke { fill: none; stroke: #ff3b30; stroke-linecap: round; stroke-linejoin: round; }
 .ghost .stroke { opacity: .35; }
 @keyframes pulse { 50% { stroke-opacity: .35; } }
@@ -66,7 +66,6 @@ svg { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: no
 }
 .box::before {
   background: linear-gradient(135deg, rgba(255,255,255,.55), rgba(var(--tint), .18) 45%, rgba(255,255,255,.3));
-  -webkit-backdrop-filter: blur(10px) saturate(190%); backdrop-filter: blur(10px) saturate(190%);
 }
 .box.working::after {
   background: linear-gradient(110deg, transparent 42%, rgba(255,255,255,.95) 50%, transparent 58%) 0 0 / 300% 100% no-repeat;
@@ -146,7 +145,7 @@ function mount() {
   const pins = $<HTMLDivElement>(".pins");
   const status = $<HTMLDivElement>(".status");
 
-  let drawing: { pointerId: number; points: Point[]; path: SVGPathElement } | null = null;
+  let drawing: { pointerId: number; points: Point[]; path: SVGPathElement; d: string; pressure: number } | null = null;
   let draft: DraftItem[] = [];
   let sending = false;
   let polling = false;
@@ -189,16 +188,24 @@ function mount() {
     e.stopPropagation();
     const path = strokePath();
     layer.append(path);
-    drawing = { pointerId: e.pointerId, points: [toDoc(e)], path };
-    drawPath(path, drawing.points);
+    const first = toDoc(e);
+    drawing = { pointerId: e.pointerId, points: [first], path, d: `M${first.x.toFixed(1)} ${first.y.toFixed(1)}`, pressure: first.pressure };
+    path.setAttribute("d", drawing.d);
+    path.setAttribute("stroke-width", widthFor(first.pressure).toFixed(2));
   }
 
   function onPointerMove(e: PointerEvent) {
     if (!drawing || e.pointerId !== drawing.pointerId) return;
     e.preventDefault();
     e.stopPropagation();
-    for (const ev of e.getCoalescedEvents?.() ?? [e]) drawing.points.push(toDoc(ev));
-    drawPath(drawing.path, drawing.points);
+    for (const ev of e.getCoalescedEvents?.() ?? [e]) {
+      const p = toDoc(ev);
+      drawing.points.push(p);
+      drawing.d += `L${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+      drawing.pressure += p.pressure;
+    }
+    drawing.path.setAttribute("d", drawing.d);
+    drawing.path.setAttribute("stroke-width", widthFor(drawing.pressure / drawing.points.length).toFixed(2));
   }
 
   function onPointerUp(e: PointerEvent) {
@@ -486,7 +493,6 @@ function mount() {
     }
     for (const job of here) paintJob(job);
 
-    if (jobs.length > 0) frame = requestAnimationFrame(paint);
   }
 
   function paintJob(job: TrackedJob) {
@@ -553,6 +559,10 @@ function mount() {
   window.addEventListener("touchstart", blockStylusScroll, capture);
   window.addEventListener("touchmove", blockStylusScroll, capture);
   window.addEventListener("scroll", syncScroll, { passive: true });
+  window.addEventListener("scroll", wake, { passive: true });
+  window.addEventListener("resize", wake);
+  new MutationObserver(wake).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  new ResizeObserver(wake).observe(document.body);
   window.__pencil = { send: () => void send(), undo, reference };
 
   syncScroll();
@@ -647,10 +657,12 @@ function strokePath() {
   return path;
 }
 
+const widthFor = (pressure: number) => 1.5 + pressure * 4;
+
 function drawPath(path: SVGPathElement, points: Point[]) {
   const avg = points.reduce((sum, p) => sum + p.pressure, 0) / points.length;
   path.setAttribute("d", points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(""));
-  path.setAttribute("stroke-width", (1.5 + avg * 4).toFixed(2));
+  path.setAttribute("stroke-width", widthFor(avg).toFixed(2));
 }
 
 function placeBox(el: HTMLDivElement, box: Rect | undefined, state: JobView["state"]) {
