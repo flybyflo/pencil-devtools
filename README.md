@@ -6,12 +6,11 @@ Mark up any web app you're developing with Apple Pencil on an iPad, and have a c
 
 - **iPad app** (`ios/`). A fullscreen browser with no buttons. It injects the overlay into whatever page it shows, takes the screenshot, and has a reference browser built in.
 - **Relay** (`relay/`). A small Node server you start in the project you're working on. It saves annotations to `<project>/.annotations/`, posts them to a T3 Code thread, reports progress back to the iPad, and tells the app which dev URL to open.
-- **This Next app** (`src/`). Only a demo page to scribble on. It has no pencil code.
 
 ## Use it with any project
 
 1. Turn on Tailscale on the iPad and on each Mac, signed in as the same user. The relay trusts only devices of its Mac's own Tailscale user, so there is nothing to pair. If `tailscale` isn't on your PATH, the CLI is at `/Applications/Tailscale.app/Contents/MacOS/Tailscale`.
-2. Run your dev server on the Mac's tailnet address so the iPad can reach it, for example `next dev -H $(tailscale ip -4)`. In this repo, `pnpm dev:ipad` does that.
+2. Run your dev server on the Mac's tailnet address so the iPad can reach it, for example `next dev -H $(tailscale ip -4)`.
 3. Start the relay in that project's folder:
 
    ```sh
