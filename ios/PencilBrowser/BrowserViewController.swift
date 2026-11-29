@@ -25,6 +25,7 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
     private var queueReveal: CGFloat = 0
 
     private var captures: [String: Data] = [:]
+    private var zoomBeforeCapture: (scale: CGFloat, offset: CGPoint)?
     private var snips: [String: Snip] = [:]
     private var feedback: UICanvasFeedbackGenerator?
 
@@ -56,6 +57,9 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
         web.isInspectable = true
         web.navigationDelegate = self
         web.scrollView.contentInsetAdjustmentBehavior = .never
+        let fingers = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        web.scrollView.panGestureRecognizer.allowedTouchTypes = fingers
+        web.scrollView.pinchGestureRecognizer?.allowedTouchTypes = fingers
         let refresh = UIRefreshControl()
         refresh.addTarget(self, action: #selector(reload), for: .valueChanged)
         web.scrollView.refreshControl = refresh
@@ -358,6 +362,8 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
             do {
                 let reply: Any = switch type {
                 case "capture": try await capture()
+                case "zoomOut": zoomOutForCapture()
+                case "restoreZoom": restoreZoomAfterCapture()
                 case "send": try await send(json)
                 case "status": try await status(json["ids"] as? [String] ?? [])
                 default: throw RelayError(errorDescription: "Unknown message \(type)")
@@ -368,6 +374,22 @@ final class BrowserViewController: UIViewController, UIPencilInteractionDelegate
                 replyHandler(nil, error.localizedDescription)
             }
         }
+    }
+
+    private func zoomOutForCapture() -> [String: Any] {
+        let scrollView = web.scrollView
+        guard zoomBeforeCapture == nil, scrollView.zoomScale > scrollView.minimumZoomScale + 0.01 else { return [:] }
+        zoomBeforeCapture = (scrollView.zoomScale, scrollView.contentOffset)
+        scrollView.setZoomScale(scrollView.minimumZoomScale, animated: false)
+        return [:]
+    }
+
+    private func restoreZoomAfterCapture() -> [String: Any] {
+        guard let saved = zoomBeforeCapture else { return [:] }
+        zoomBeforeCapture = nil
+        web.scrollView.setZoomScale(saved.scale, animated: false)
+        web.scrollView.setContentOffset(saved.offset, animated: false)
+        return [:]
     }
 
     private func capture() async throws -> [String: Any] {

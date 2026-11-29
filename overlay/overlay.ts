@@ -15,6 +15,8 @@ type ReferenceDetail = { refId: string; image: string; x: number; y: number; wid
 
 type BridgeMessage =
   | { type: "capture" }
+  | { type: "zoomOut" }
+  | { type: "restoreZoom" }
   | {
       type: "send";
       clientId: string;
@@ -149,7 +151,7 @@ function mount() {
   const status = $<HTMLDivElement>(".status");
   const stack = $<HTMLDivElement>(".stack");
 
-  let drawing: { pointerId: number; points: Point[]; path: SVGPathElement; d: string; pressure: number } | null = null;
+  let drawing: { pointerId: number; points: Point[]; path: SVGPathElement; d: string; pressure: number; zoom: number } | null = null;
   let draft: DraftItem[] = [];
   let sending = false;
   let polling = false;
@@ -193,9 +195,10 @@ function mount() {
     const path = strokePath();
     layer.append(path);
     const first = toDoc(e);
-    drawing = { pointerId: e.pointerId, points: [first], path, d: `M${first.x.toFixed(1)} ${first.y.toFixed(1)}`, pressure: first.pressure };
+    const zoom = window.visualViewport?.scale ?? 1;
+    drawing = { pointerId: e.pointerId, points: [first], path, d: `M${first.x.toFixed(1)} ${first.y.toFixed(1)}`, pressure: first.pressure, zoom };
     path.setAttribute("d", drawing.d);
-    path.setAttribute("stroke-width", widthFor(first.pressure).toFixed(2));
+    path.setAttribute("stroke-width", (widthFor(first.pressure) / zoom).toFixed(2));
   }
 
   function onPointerMove(e: PointerEvent) {
@@ -209,7 +212,7 @@ function mount() {
       drawing.pressure += p.pressure;
     }
     drawing.path.setAttribute("d", drawing.d);
-    drawing.path.setAttribute("stroke-width", widthFor(drawing.pressure / drawing.points.length).toFixed(2));
+    drawing.path.setAttribute("stroke-width", (widthFor(drawing.pressure / drawing.points.length) / drawing.zoom).toFixed(2));
   }
 
   function onPointerUp(e: PointerEvent) {
@@ -376,10 +379,12 @@ function mount() {
 
       const shots: { captureId: string; scrollY: number; target: Target | null }[] = [];
       const stickerTargets = new Map<Sticker, Target | null>();
+      root.classList.add("capturing");
+      await call({ type: "zoomOut" });
+      await nextPaint();
       const start = { left: window.scrollX, top: window.scrollY };
       const groups = groupByScreen(items);
       if (groups.length > 1) showStatus(`Capturing ${groups.length} screenshots…`);
-      root.classList.add("capturing");
       try {
         for (const group of groups) {
           scrollToShow(boundsOfItems(group));
@@ -393,6 +398,7 @@ function mount() {
         }
       } finally {
         window.scrollTo({ ...start, behavior: "instant" });
+        await call({ type: "restoreZoom" }).catch(() => undefined);
         syncScroll();
         root.classList.remove("capturing");
       }
